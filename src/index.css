@@ -968,4 +968,8 @@ html.dark .m2-composer-surface {
   background-color: rgba(148, 163, 184, 0.42);
 }
 
-
+/* Lazy rendering for older offscreen chat messages to keep long chats fast */
+.m2-lazy-msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}

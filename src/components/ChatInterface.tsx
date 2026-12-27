@@ -68,9 +68,6 @@ import {
   type ActiveAudioCapture,
   type GeminiVoiceName,
 } from '../core/multimodal/AudioVoiceService.js';
-import { DocumentProcessor } from '../core/multimodal/DocumentProcessor.js';
-import { ImageUnderstandingService } from '../core/multimodal/ImageUnderstandingService.js';
-import { PackageArchiveInspector } from '../core/multimodal/PackageArchiveInspector.js';
 import {
   ConversationStore,
   DEV_ENVIRONMENT_CONV_ID,
@@ -84,7 +81,9 @@ import {
 } from '../core/builder/M2ChatTaskExtractionEngine.js';
 import { UnifiedStudioEngine } from '../core/builder/UnifiedStudioEngine.js';
 import { CloudSyncManager } from '../core/sync/CloudSyncManager.js';
-import { NavigationDrawer } from './NavigationDrawer.js';
+const NavigationDrawer = lazy(() =>
+  import('./NavigationDrawer.js').then((m) => ({ default: m.NavigationDrawer }))
+);
 import { MessageRenderer } from './MessageRenderer.js';
 const VisualizationViewerModal = lazy(() =>
   import('./VisualizationViewerModal.js').then((m) => ({ default: m.VisualizationViewerModal }))
@@ -101,7 +100,7 @@ const NotesSearchDrawer = lazy(() =>
 import { NotesSearchStore, MAX_NOTE_CHARS } from '../core/knowledge/NotesSearchStore.js';
 import { AccountManager } from '../core/auth/AccountManager.js';
 import { SettingsManager } from '../core/settings/SettingsManager.js';
-import { isDownloadIntent } from '../utils/chatFileExporter.js';
+import { isDownloadIntent } from '../utils/chatExportIntent.js';
 import type { ActiveTab } from './Header.js';
 import { BackNavigationManager } from '../core/navigation/BackNavigationManager.js';
 import { useHistoryOverlay } from '../core/navigation/useBackNavigation.js';
@@ -430,9 +429,6 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const lastAutoSpokenIdRef = useRef<string | null>(null);
 
   const audioService = useRef(new AudioVoiceService());
-  const docProcessor = useRef(new DocumentProcessor());
-  const imageService = useRef(new ImageUnderstandingService());
-  const packageInspector = useRef(new PackageArchiveInspector());
 
   // Close attachment popover on outside click (Escape & Back handled centrally by BackNavigationManager)
   useEffect(() => {
@@ -858,8 +854,10 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
           let attachment: MultimodalAttachment;
 
           if (lower.endsWith('.zip') || lower.endsWith('.m2pkg') || lower.endsWith('.tar') || lower.endsWith('.gz')) {
-            const inspection = await packageInspector.current.inspectAndHandoffPackage(name, buffer);
-            const richDigest = packageInspector.current.buildRichArchitectureDigest(inspection);
+            const { PackageArchiveInspector } = await import('../core/multimodal/PackageArchiveInspector.js');
+            const packageInspector = new PackageArchiveInspector();
+            const inspection = await packageInspector.inspectAndHandoffPackage(name, buffer);
+            const richDigest = packageInspector.buildRichArchitectureDigest(inspection);
             attachment = {
               id: `pkg-${Date.now()}-${i}`,
               name,
@@ -880,13 +878,21 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
               },
             };
           } else if (type.startsWith('image/') || lower.match(/\.(png|jpe?g|webp|gif|svg|bmp)$/)) {
-            attachment = await imageService.current.processImage(name, type || 'image/png', buffer);
+            const { ImageUnderstandingService } = await import('../core/multimodal/ImageUnderstandingService.js');
+            const imageService = new ImageUnderstandingService();
+            attachment = await imageService.processImage(name, type || 'image/png', buffer);
           } else if (type.startsWith('video/') || lower.match(/\.(mp4|webm|mov|m4v|mkv|avi)$/)) {
-            attachment = await docProcessor.current.processMediaFile(name, type || 'video/mp4', buffer, 'video');
+            const { DocumentProcessor } = await import('../core/multimodal/DocumentProcessor.js');
+            const docProcessor = new DocumentProcessor();
+            attachment = await docProcessor.processMediaFile(name, type || 'video/mp4', buffer, 'video');
           } else if (type.startsWith('audio/') || lower.match(/\.(mp3|wav|m4a|ogg|flac|aac|opus)$/)) {
-            attachment = await docProcessor.current.processMediaFile(name, type || 'audio/mpeg', buffer, 'audio');
+            const { DocumentProcessor } = await import('../core/multimodal/DocumentProcessor.js');
+            const docProcessor = new DocumentProcessor();
+            attachment = await docProcessor.processMediaFile(name, type || 'audio/mpeg', buffer, 'audio');
           } else {
-            attachment = await docProcessor.current.processDocument(name, type || 'text/plain', buffer);
+            const { DocumentProcessor } = await import('../core/multimodal/DocumentProcessor.js');
+            const docProcessor = new DocumentProcessor();
+            attachment = await docProcessor.processDocument(name, type || 'text/plain', buffer);
           }
 
           completed += 1;
@@ -1674,16 +1680,18 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
         </Suspense>
 
         {!onOpenNav && (
-          <NavigationDrawer
-            isOpen={isDrawerOpen}
-            onClose={() => setIsDrawerOpen(false)}
-            onSelectConversation={handleSelectConversation}
-            onNewChat={handleNewChat}
-            onOpenNotes={() => openNotesWorkspace(input.trim() ? input : undefined)}
-            currentConversationId={activeConv.id}
-            activeTab={activeTab}
-            onTabChange={onTabChange}
-          />
+          <Suspense fallback={null}>
+            <NavigationDrawer
+              isOpen={isDrawerOpen}
+              onClose={() => setIsDrawerOpen(false)}
+              onSelectConversation={handleSelectConversation}
+              onNewChat={handleNewChat}
+              onOpenNotes={() => openNotesWorkspace(input.trim() ? input : undefined)}
+              currentConversationId={activeConv.id}
+              activeTab={activeTab}
+              onTabChange={onTabChange}
+            />
+          </Suspense>
         )}
       </div>
     );
@@ -1857,7 +1865,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
               key={msg.id}
               className={`flex items-start gap-3 max-w-3xl mx-auto w-full ${
                 isUser ? 'justify-end' : 'justify-start'
-              }`}
+              } ${!isStreaming && !isEditing && msgIdx < messages.length - 2 ? 'm2-lazy-msg' : ''}`}
             >
               {!isUser && (
                 <div className="shrink-0 mt-1">
@@ -2980,16 +2988,18 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
       {/* Navigation Drawer Sheet (if standalone without parent drawer) */}
       {!onOpenNav && (
-        <NavigationDrawer
-          isOpen={isDrawerOpen}
-          onClose={() => setIsDrawerOpen(false)}
-          onSelectConversation={handleSelectConversation}
-          onNewChat={handleNewChat}
-          onOpenNotes={() => openNotesWorkspace(input.trim() ? input : undefined)}
-          currentConversationId={activeConv.id}
-          activeTab={activeTab}
-          onTabChange={onTabChange}
-        />
+        <Suspense fallback={null}>
+          <NavigationDrawer
+            isOpen={isDrawerOpen}
+            onClose={() => setIsDrawerOpen(false)}
+            onSelectConversation={handleSelectConversation}
+            onNewChat={handleNewChat}
+            onOpenNotes={() => openNotesWorkspace(input.trim() ? input : undefined)}
+            currentConversationId={activeConv.id}
+            activeTab={activeTab}
+            onTabChange={onTabChange}
+          />
+        </Suspense>
       )}
 
       {/* Fullscreen Visualization Viewer Modal */}

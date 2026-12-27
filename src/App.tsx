@@ -4,7 +4,6 @@
  */
 
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { bootstrapM2System } from './core/bootstrap.js';
 import { EngineRegistry } from './core/registry/EngineRegistry.js';
 import type { IEngine } from './core/contracts/engine.js';
 import type {
@@ -26,15 +25,12 @@ import type {
   ICoreOrchestrationEngine,
 } from './core/contracts/layers.js';
 import type { IOptimizationEngine } from './core/contracts/optimization.js';
-import { Header, type ActiveTab } from './components/Header.js';
-import { ChatInterface } from './components/ChatInterface.js';
+import type { ActiveTab } from './components/Header.js';
 import { OfflineIndicator } from './components/OfflineIndicator.js';
-import { NavigationDrawer } from './components/NavigationDrawer.js';
 import { ConversationStore } from './core/chat/ConversationStore.js';
 import { CloudSyncManager } from './core/sync/CloudSyncManager.js';
 import { MasterAuthClient, type MasterAuthState } from './core/security/MasterAuthClient.js';
 import { AuthClient, type AuthClientState } from './core/auth/AuthClient.js';
-import { AuthGateScreen } from './components/auth/AuthGateScreen.js';
 import { UniversalSplashScreen } from './components/splash/UniversalSplashScreen.js';
 import { ACTIVE_M2_SPLASH_ID } from './components/splash/m2SplashRegistry.js';
 import { BackNavigationManager } from './core/navigation/BackNavigationManager.js';
@@ -42,7 +38,19 @@ import { BackSafetyDialog } from './components/navigation/BackSafetyDialog.js';
 import { useUiLocale } from './core/i18n/UiLocale.js';
 import { Loader2, AlertCircle } from 'lucide-react';
 
-// Lazy-loaded studios, panels & gates to keep the initial chat bundle fast
+// Lazy-loaded auth gate, shell components, studios, panels & gates to keep initial boot instant
+const AuthGateScreen = lazy(() =>
+  import('./components/auth/AuthGateScreen.js').then((m) => ({ default: m.AuthGateScreen }))
+);
+const Header = lazy(() =>
+  import('./components/Header.js').then((m) => ({ default: m.Header }))
+);
+const ChatInterface = lazy(() =>
+  import('./components/ChatInterface.js').then((m) => ({ default: m.ChatInterface }))
+);
+const NavigationDrawer = lazy(() =>
+  import('./components/NavigationDrawer.js').then((m) => ({ default: m.NavigationDrawer }))
+);
 const OrchestrationStudio = lazy(() =>
   import('./components/OrchestrationStudio.js').then((m) => ({ default: m.OrchestrationStudio }))
 );
@@ -106,6 +114,15 @@ function StudioLoadingFallback() {
     <div className="w-full min-h-[240px] flex flex-col items-center justify-center gap-2 text-stone-600 dark:text-stone-400">
       <Loader2 className="w-5 h-5 animate-spin text-stone-800 dark:text-stone-200" />
       <span className="text-xs font-medium">Loading view...</span>
+    </div>
+  );
+}
+
+function PortalLoadingFallback() {
+  return (
+    <div className="min-h-screen w-full bg-[#130b2e] flex flex-col items-center justify-center gap-3 text-violet-100">
+      <Loader2 className="w-6 h-6 animate-spin text-violet-400" />
+      <span className="text-xs font-medium tracking-wide opacity-80">Opening M2 Portal...</span>
     </div>
   );
 }
@@ -385,6 +402,7 @@ export default function App() {
 
     async function initSystem() {
       try {
+        const { bootstrapM2System } = await import('./core/bootstrap.js');
         const result = await bootstrapM2System();
         if (!mounted) return;
 
@@ -436,17 +454,19 @@ export default function App() {
 
     return (
       <>
-        <AuthGateScreen
-          onBackToWelcome={() => setHasEnteredPortal(false)}
-          onAuthenticated={() => {
-            navManager.resetAll();
-            setGateVisible(false);
-            setHasEnteredPortal(true);
-            setIsMobileNavOpen(false);
-            setIsDesktopNavOpen(!readDesktopNavClosedPref());
-            setActiveTabState('chat');
-          }}
-        />
+        <Suspense fallback={<PortalLoadingFallback />}>
+          <AuthGateScreen
+            onBackToWelcome={() => setHasEnteredPortal(false)}
+            onAuthenticated={() => {
+              navManager.resetAll();
+              setGateVisible(false);
+              setHasEnteredPortal(true);
+              setIsMobileNavOpen(false);
+              setIsDesktopNavOpen(!readDesktopNavClosedPref());
+              setActiveTabState('chat');
+            }}
+          />
+        </Suspense>
         <BackSafetyDialog />
       </>
     );
@@ -512,62 +532,66 @@ export default function App() {
       }`}
     >
       {/* Universal Global Navigation (docked automatically on large screens, slide-over on mobile) */}
-      <NavigationDrawer
-        isOpen={isNavDrawerOpen}
-        isDesktopDocked={isDesktopViewport}
-        onClose={closeNavDrawer}
-        onNewChat={() => {
-          const convStore = ConversationStore.getInstance();
-          convStore.createConversation('New Conversation');
-          chatEngine?.clearConversation();
-          navigateToTab('chat', { resetToRoot: true });
-          if (!isDesktopViewport) setIsMobileNavOpen(false);
-        }}
-        onOpenNotes={() => {
-          navigateToTab('chat', { resetToRoot: true });
-          if (!isDesktopViewport) setIsMobileNavOpen(false);
-          setIsNotesModalOpen(true);
-        }}
-        onSelectConversation={(convId) => {
-          const convStore = ConversationStore.getInstance();
-          const conv = convStore.selectConversation(convId);
-          if (conv && chatEngine && typeof (chatEngine as any).loadConversation === 'function') {
-            (chatEngine as any).loadConversation(conv.messages);
-          }
-          navigateToTab('chat', { resetToRoot: true });
-          if (!isDesktopViewport) setIsMobileNavOpen(false);
-        }}
-        currentConversationId={currentConvId}
-        activeTab={activeTab}
-        onTabChange={(tab) => {
-          navigateToTab(tab);
-          if (!isDesktopViewport) setIsMobileNavOpen(false);
-        }}
-      />
+      <Suspense fallback={null}>
+        <NavigationDrawer
+          isOpen={isNavDrawerOpen}
+          isDesktopDocked={isDesktopViewport}
+          onClose={closeNavDrawer}
+          onNewChat={() => {
+            const convStore = ConversationStore.getInstance();
+            convStore.createConversation('New Conversation');
+            chatEngine?.clearConversation();
+            navigateToTab('chat', { resetToRoot: true });
+            if (!isDesktopViewport) setIsMobileNavOpen(false);
+          }}
+          onOpenNotes={() => {
+            navigateToTab('chat', { resetToRoot: true });
+            if (!isDesktopViewport) setIsMobileNavOpen(false);
+            setIsNotesModalOpen(true);
+          }}
+          onSelectConversation={(convId) => {
+            const convStore = ConversationStore.getInstance();
+            const conv = convStore.selectConversation(convId);
+            if (conv && chatEngine && typeof (chatEngine as any).loadConversation === 'function') {
+              (chatEngine as any).loadConversation(conv.messages);
+            }
+            navigateToTab('chat', { resetToRoot: true });
+            if (!isDesktopViewport) setIsMobileNavOpen(false);
+          }}
+          currentConversationId={currentConvId}
+          activeTab={activeTab}
+          onTabChange={(tab) => {
+            navigateToTab(tab);
+            if (!isDesktopViewport) setIsMobileNavOpen(false);
+          }}
+        />
+      </Suspense>
 
       {/* Right Column: Top Header + Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Unified Top Navigation Bar */}
-        <Header
-          activeTab={activeTab}
-          onSelectTab={navigateToTab}
-          onBackStep={handleUniversalBack}
-          systemHealthy={engines.length >= 17}
-          coreVersion={registry.getCoreVersion()}
-          activeEnginesCount={engines.length}
-          onOpenNav={toggleNavDrawer}
-          isNavOpen={isNavDrawerOpen}
-          autoSpeak={autoSpeak}
-          onToggleAutoSpeak={() => setAutoSpeak((prev) => !prev)}
-          onOpenVoiceMode={() => setIsVoiceModeOpen(true)}
-          titleOverride={activeTab === 'chat' && isComposerCompact ? currentConvTitle : null}
-          onClearChat={async () => {
-            if (chatEngine && typeof (chatEngine as any).clearConversation === 'function') {
-              await (chatEngine as any).clearConversation();
-            }
-            ConversationStore.getInstance().updateActiveMessages([]);
-          }}
-        />
+        <Suspense fallback={<div className="h-14 shrink-0 border-b border-stone-200 dark:border-stone-800" />}>
+          <Header
+            activeTab={activeTab}
+            onSelectTab={navigateToTab}
+            onBackStep={handleUniversalBack}
+            systemHealthy={engines.length >= 17}
+            coreVersion={registry.getCoreVersion()}
+            activeEnginesCount={engines.length}
+            onOpenNav={toggleNavDrawer}
+            isNavOpen={isNavDrawerOpen}
+            autoSpeak={autoSpeak}
+            onToggleAutoSpeak={() => setAutoSpeak((prev) => !prev)}
+            onOpenVoiceMode={() => setIsVoiceModeOpen(true)}
+            titleOverride={activeTab === 'chat' && isComposerCompact ? currentConvTitle : null}
+            onClearChat={async () => {
+              if (chatEngine && typeof (chatEngine as any).clearConversation === 'function') {
+                await (chatEngine as any).clearConversation();
+              }
+              ConversationStore.getInstance().updateActiveMessages([]);
+            }}
+          />
+        </Suspense>
 
         {/* Main Content Area: Independent Sibling Views */}
         <main
@@ -587,20 +611,22 @@ export default function App() {
           >
 
           {activeTab === 'chat' && chatEngine && (
-            <ChatInterface
-              chatEngine={chatEngine}
-              activeTab={activeTab}
-              onTabChange={navigateToTab}
-              onOpenNav={openNavDrawer}
-              autoSpeak={autoSpeak}
-              isVoiceModeOpen={isVoiceModeOpen}
-              onOpenVoiceMode={() => setIsVoiceModeOpen(true)}
-              onCloseVoiceMode={() => setIsVoiceModeOpen(false)}
-              externalNotesOpen={isNotesModalOpen}
-              onOpenNotes={() => setIsNotesModalOpen(true)}
-              onCloseNotes={() => setIsNotesModalOpen(false)}
-              onComposerCompactChange={setIsComposerCompact}
-            />
+            <Suspense fallback={<StudioLoadingFallback />}>
+              <ChatInterface
+                chatEngine={chatEngine}
+                activeTab={activeTab}
+                onTabChange={navigateToTab}
+                onOpenNav={openNavDrawer}
+                autoSpeak={autoSpeak}
+                isVoiceModeOpen={isVoiceModeOpen}
+                onOpenVoiceMode={() => setIsVoiceModeOpen(true)}
+                onCloseVoiceMode={() => setIsVoiceModeOpen(false)}
+                externalNotesOpen={isNotesModalOpen}
+                onOpenNotes={() => setIsNotesModalOpen(true)}
+                onCloseNotes={() => setIsNotesModalOpen(false)}
+                onComposerCompactChange={setIsComposerCompact}
+              />
+            </Suspense>
           )}
 
         {activeTab !== 'chat' && (

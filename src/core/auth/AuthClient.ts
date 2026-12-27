@@ -429,7 +429,7 @@ export class AuthClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          username: username.trim(),
+          username: username.trim().replace(/\s+/g, ' '),
           password,
           rememberMe,
           saveLoginInfo,
@@ -523,7 +523,8 @@ export class AuthClient {
   ): Promise<AuthActionResult> {
     this.persistLocalKeepSavingPreference(saveLoginInfo);
     try {
-      const cleanUsername = typeof username === 'string' ? username.trim() : '';
+      const cleanUsername =
+        typeof username === 'string' ? username.trim().replace(/\s+/g, ' ') : '';
       const res = await this.authFetch('/api/auth/signup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

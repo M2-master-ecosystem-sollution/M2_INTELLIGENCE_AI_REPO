@@ -159,7 +159,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setInfoMsg(null);
     setShowCredentialClipboard(false);
 
-    const cleanUser = username.trim();
+    const cleanUser = username.trim().replace(/\s+/g, ' ');
     const matchesSelectedVault =
       selectedVaultAccount &&
       !password &&
@@ -216,9 +216,9 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setInfoMsg(null);
 
     const cleanEmail = signupEmail.trim().toLowerCase();
-    const cleanUsername = signupUsername.trim();
-    if (cleanUsername && !/^[a-z0-9._-]{3,32}$/i.test(cleanUsername)) {
-      setErrorMsg('Username must be 3-32 characters (letters, numbers, ., _, -).');
+    const cleanUsername = signupUsername.trim().replace(/\s+/g, ' ');
+    if (cleanUsername && !/^[a-z0-9 ._-]{3,48}$/i.test(cleanUsername)) {
+      setErrorMsg('Username must be 3-48 characters (letters, numbers, spaces, ., _, -).');
       return;
     }
     if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(cleanEmail)) {
@@ -446,7 +446,10 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                           id="auth-login-username"
                           name="username"
                           type="text"
-                          autoComplete="off"
+                          autoComplete="username"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
                           value={username}
                           onFocus={handleOpenCredentialClipboard}
                           onClick={handleOpenCredentialClipboard}
@@ -560,6 +563,17 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                         <span>SIGN IN</span>
                       )}
                     </button>
+
+                    <p className="text-center text-[11px] text-stone-600 pt-1">
+                      Don&apos;t have an account yet?{' '}
+                      <button
+                        type="button"
+                        onClick={() => switchMode('signup')}
+                        className="font-semibold text-stone-900 underline underline-offset-2 hover:opacity-80 cursor-pointer"
+                      >
+                        Sign up
+                      </button>
+                    </p>
                   </form>
                 </motion.div>
               )}
@@ -584,9 +598,12 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                         type="text"
                         autoFocus
                         autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
                         value={signupUsername}
                         onChange={(e) => setSignupUsername(e.target.value)}
-                        placeholder="Username (default: M2master)"
+                        placeholder="Username (e.g. M2master)"
                         className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/88 hover:bg-white border border-stone-200/95 hover:border-stone-500/80 text-sm text-stone-900 placeholder:text-stone-400 shadow-[0_4px_14px_-4px_rgba(15,23,42,0.14)] hover:shadow-[0_10px_24px_-4px_rgba(15,23,42,0.24)] hover:-translate-y-0.5 focus:outline-hidden focus:border-stone-900 focus:bg-white focus:shadow-[0_12px_28px_-4px_rgba(15,23,42,0.28)] transition-all duration-200"
                       />
                     </div>

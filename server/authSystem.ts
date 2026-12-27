@@ -116,6 +116,7 @@ const SESSION_TTL_STANDARD_MS = 2 * 60 * 60 * 1000; // 2 hours
 const SESSION_TTL_REMEMBER_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const DEVICE_VAULT_TTL_SEC = 180 * 24 * 60 * 60; // 180 days
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const MAX_FAILED_IP_ATTEMPTS = 25;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 // Salted bcrypt digest for initial bootstrap administrator account (password changed on first login)
@@ -798,7 +799,7 @@ export function createAuthRouter(): express.Router {
       : typeof req.body?.identifier === 'string'
       ? req.body.identifier
       : '';
-    const identifier = identifierRaw.trim();
+    const identifier = identifierRaw.trim().replace(/\s+/g, ' ');
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const rememberMe = Boolean(req.body?.rememberMe);
 
@@ -828,10 +829,11 @@ export function createAuthRouter(): express.Router {
     }
 
     const users = loadUsers();
+    const normalizedId = identifier.toLowerCase();
     const matched = users.find(
       (u) =>
-        u.username.toLowerCase() === identifier.toLowerCase() ||
-        (u.email && u.email.toLowerCase() === identifier.toLowerCase())
+        u.username.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedId ||
+        (u.email && u.email.trim().toLowerCase() === normalizedId)
     );
 
     // Always run bcrypt compare against a real hash to resist timing side-channels
@@ -839,20 +841,20 @@ export function createAuthRouter(): express.Router {
     const passwordValid = await bcrypt.compare(password, hashToCheck);
 
     if (!matched || matched.status !== 'active' || !passwordValid) {
-      const incrementLock = (key: string) => {
+      const incrementLock = (key: string, maxAttempts: number) => {
         const rec = failedAttemptsByKey.get(key) || { count: 0, lockedUntil: 0 };
         rec.count += 1;
-        if (rec.count >= MAX_FAILED_LOGIN_ATTEMPTS) {
+        if (rec.count >= maxAttempts) {
           rec.lockedUntil = now + LOGIN_LOCKOUT_MS;
           rec.count = 0;
         }
         failedAttemptsByKey.set(key, rec);
         return rec;
       };
-      const updatedIp = incrementLock(ipLockKey);
-      incrementLock(userLockKey);
+      const updatedIp = incrementLock(ipLockKey, MAX_FAILED_IP_ATTEMPTS);
+      const updatedUser = incrementLock(userLockKey, MAX_FAILED_LOGIN_ATTEMPTS);
 
-      if (updatedIp.lockedUntil > now) {
+      if (updatedIp.lockedUntil > now || updatedUser.lockedUntil > now) {
         return res.status(429).json({
           success: false,
           code: 'LOGIN_LOCKED',
@@ -864,7 +866,7 @@ export function createAuthRouter(): express.Router {
       return res.status(401).json({
         success: false,
         code: 'INVALID_CREDENTIALS',
-        error: 'Invalid username or password.',
+        error: 'Invalid username or password. Make sure you signed up first or check your spelling.',
       });
     }
 
@@ -956,7 +958,10 @@ export function createAuthRouter(): express.Router {
     }
 
     const users = loadUsers();
-    const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const rawUsername =
+      typeof req.body?.username === 'string'
+        ? req.body.username.trim().replace(/\s+/g, ' ')
+        : '';
     const baseUsername = email.split('@')[0].replace(/[^a-z0-9._-]/gi, '').slice(0, 32) || 'user';
     const emailTaken = users.some((u) => u.email?.toLowerCase() === email);
     if (emailTaken) {
@@ -969,18 +974,23 @@ export function createAuthRouter(): express.Router {
 
     let candidateUsername: string;
     if (rawUsername) {
-      if (!/^[a-z0-9._-]{3,32}$/i.test(rawUsername)) {
+      if (!/^[a-z0-9 ._-]{3,48}$/i.test(rawUsername)) {
         return res.status(400).json({
           success: false,
           code: 'INVALID_USERNAME',
-          error: 'Username must be 3-32 characters (letters, numbers, ., _, -).',
+          error: 'Username must be 3-48 characters (letters, numbers, spaces, ., _, -).',
         });
       }
-      if (users.some((u) => u.username.toLowerCase() === rawUsername.toLowerCase())) {
+      if (
+        users.some(
+          (u) =>
+            u.username.trim().replace(/\s+/g, ' ').toLowerCase() === rawUsername.toLowerCase()
+        )
+      ) {
         return res.status(409).json({
           success: false,
           code: 'USERNAME_EXISTS',
-          error: 'This username is already taken. Please choose another or leave blank.',
+          error: 'This username is already taken. Please choose another username.',
         });
       }
       candidateUsername = rawUsername;

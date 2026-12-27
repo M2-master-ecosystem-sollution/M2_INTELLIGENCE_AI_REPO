@@ -14,7 +14,7 @@
  * 9. About
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import {
   X,
   ChevronLeft,
@@ -74,11 +74,6 @@ import { AccountManager, type UserProfile } from '../core/auth/AccountManager.js
 import { AuthClient } from '../core/auth/AuthClient.js';
 import { CloudSyncManager, type SyncStateInfo } from '../core/sync/CloudSyncManager.js';
 import { MasterAuthClient, type MasterAuthState, type SettingsAuthState } from '../core/security/MasterAuthClient.js';
-import { DocumentProcessor } from '../core/multimodal/DocumentProcessor.js';
-import { ImageUnderstandingService } from '../core/multimodal/ImageUnderstandingService.js';
-import { PackageArchiveInspector } from '../core/multimodal/PackageArchiveInspector.js';
-import { M2MasterGate } from './security/M2MasterGate.js';
-import { SettingsPinGate } from './security/SettingsPinGate.js';
 import {
   type TextReadabilityMode,
   type TextScale,
@@ -89,15 +84,28 @@ import {
   THEME_COLOR_PRESETS,
   type ThemeColors,
 } from '../core/theme/ThemeContext.js';
-import { M2ChildTrackingConnectorPanel } from './settings/M2ChildTrackingConnectorPanel.js';
-import { SupportCenterPanel } from './SupportCenterPanel.js';
 import { PWAInstallButton } from './PWAInstallButton.js';
-import { HotelOnlineHub } from './HotelOnlineHub.js';
-import { LegalPrivacyPanel } from './settings/LegalPrivacyPanel.js';
-import {
-  reloadAndOptimizeSystem,
-  clearAllSystemCaches,
-} from '../core/bootstrap.js';
+
+const M2MasterGate = lazy(() =>
+  import('./security/M2MasterGate.js').then((m) => ({ default: m.M2MasterGate }))
+);
+const SettingsPinGate = lazy(() =>
+  import('./security/SettingsPinGate.js').then((m) => ({ default: m.SettingsPinGate }))
+);
+const M2ChildTrackingConnectorPanel = lazy(() =>
+  import('./settings/M2ChildTrackingConnectorPanel.js').then((m) => ({
+    default: m.M2ChildTrackingConnectorPanel,
+  }))
+);
+const SupportCenterPanel = lazy(() =>
+  import('./SupportCenterPanel.js').then((m) => ({ default: m.SupportCenterPanel }))
+);
+const HotelOnlineHub = lazy(() =>
+  import('./HotelOnlineHub.js').then((m) => ({ default: m.HotelOnlineHub }))
+);
+const LegalPrivacyPanel = lazy(() =>
+  import('./settings/LegalPrivacyPanel.js').then((m) => ({ default: m.LegalPrivacyPanel }))
+);
 import { BackNavigationManager } from '../core/navigation/BackNavigationManager.js';
 import { useHistoryOverlay } from '../core/navigation/useBackNavigation.js';
 
@@ -349,9 +357,6 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
     setIntelBusy('learn_file');
     setIntelMessage('Reading and memorizing uploaded file(s) into M2 Brain...');
     try {
-      const docProcessor = new DocumentProcessor();
-      const imageService = new ImageUnderstandingService();
-      const packageInspector = new PackageArchiveInspector();
       const attachments = [];
 
       for (let i = 0; i < files.length; i++) {
@@ -362,6 +367,8 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
         const buffer = await file.arrayBuffer();
 
         if (lower.endsWith('.zip') || lower.endsWith('.m2pkg') || lower.endsWith('.tar') || lower.endsWith('.gz')) {
+          const { PackageArchiveInspector } = await import('../core/multimodal/PackageArchiveInspector.js');
+          const packageInspector = new PackageArchiveInspector();
           const inspection = await packageInspector.inspectAndHandoffPackage(name, buffer);
           attachments.push({
             id: `learn-pkg-${Date.now()}-${i}`,
@@ -372,12 +379,20 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
             extractedText: packageInspector.buildRichArchitectureDigest(inspection),
           });
         } else if (type.startsWith('image/') || lower.match(/\.(png|jpe?g|webp|gif|svg|bmp)$/)) {
+          const { ImageUnderstandingService } = await import('../core/multimodal/ImageUnderstandingService.js');
+          const imageService = new ImageUnderstandingService();
           attachments.push(await imageService.processImage(name, type || 'image/png', buffer));
         } else if (type.startsWith('video/') || lower.match(/\.(mp4|webm|mov|m4v|mkv|avi)$/)) {
+          const { DocumentProcessor } = await import('../core/multimodal/DocumentProcessor.js');
+          const docProcessor = new DocumentProcessor();
           attachments.push(await docProcessor.processMediaFile(name, type || 'video/mp4', buffer, 'video'));
         } else if (type.startsWith('audio/') || lower.match(/\.(mp3|wav|m4a|ogg|flac|aac|opus)$/)) {
+          const { DocumentProcessor } = await import('../core/multimodal/DocumentProcessor.js');
+          const docProcessor = new DocumentProcessor();
           attachments.push(await docProcessor.processMediaFile(name, type || 'audio/mpeg', buffer, 'audio'));
         } else {
+          const { DocumentProcessor } = await import('../core/multimodal/DocumentProcessor.js');
+          const docProcessor = new DocumentProcessor();
           attachments.push(await docProcessor.processDocument(name, type || 'text/plain', buffer));
         }
       }
@@ -440,6 +455,7 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
     try {
       setIsReloading(true);
       setOpFeedback('Optimizing and reloading system from initial stage...');
+      const { reloadAndOptimizeSystem } = await import('../core/bootstrap.js');
       const result = await reloadAndOptimizeSystem();
       if (result.success) {
         setOpFeedback('System re-bootstrapped and optimized from initial stage!');
@@ -458,6 +474,7 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
   const handleClearCaches = async () => {
     try {
       setIsClearingCaches(true);
+      const { clearAllSystemCaches } = await import('../core/bootstrap.js');
       const res = await clearAllSystemCaches();
       setOpFeedback(res.message);
     } catch (err) {
@@ -640,7 +657,9 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
       </div>
 
       {!settingsAuth.authorized ? (
-        <SettingsPinGate onBack={() => BackNavigationManager.getInstance().requestBack('drawer_panel:settings')} />
+        <Suspense fallback={<div className="p-6 flex items-center justify-center"><Loader2 className="w-4 h-4 animate-spin text-stone-500" /></div>}>
+          <SettingsPinGate onBack={() => BackNavigationManager.getInstance().requestBack('drawer_panel:settings')} />
+        </Suspense>
       ) : (
         <>
           {savedBanner && (
@@ -680,15 +699,19 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
           {/* Content Area */}
           <div className="flex-1 overflow-y-auto m2-scroll-clean p-3.5 space-y-5 text-xs text-stone-700 dark:text-stone-300">
             {activeSection === 'security' && (
-              <SettingsPinGate compact />
+              <Suspense fallback={<div className="py-4 flex justify-center"><Loader2 className="w-4 h-4 animate-spin text-stone-500" /></div>}>
+                <SettingsPinGate compact />
+              </Suspense>
             )}
 
             {isBrainProtectedSection && !masterAuth.authorized && (
-              <M2MasterGate
-                compact
-                contextLabel={navItems.find((i) => i.id === activeSection)?.label || 'M2 Core Brain'}
-                onUnlocked={() => fetchIntelligenceState()}
-              />
+              <Suspense fallback={<div className="py-4 flex justify-center"><Loader2 className="w-4 h-4 animate-spin text-stone-500" /></div>}>
+                <M2MasterGate
+                  compact
+                  contextLabel={navItems.find((i) => i.id === activeSection)?.label || 'M2 Core Brain'}
+                  onUnlocked={() => fetchIntelligenceState()}
+                />
+              </Suspense>
             )}
 
         {/* Account, Sync, Quick Actions & Sign Out (moved from Navbar for max chat list space) */}
@@ -818,7 +841,9 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
         {/* Support & Instant Channels */}
         {activeSection === 'support' && (
           <div id="settings-support-section">
-            <SupportCenterPanel compact />
+            <Suspense fallback={<div className="py-6 flex justify-center"><Loader2 className="w-4 h-4 animate-spin text-stone-500" /></div>}>
+              <SupportCenterPanel compact />
+            </Suspense>
           </div>
         )}
 
@@ -2282,7 +2307,9 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
         {activeSection === 'security' && masterAuth.authorized && (
           <div className="space-y-4">
             <h3 className="font-semibold text-stone-900 dark:text-stone-100 text-sm">Security, Policy &amp; M2 Master Lock</h3>
-            <M2MasterGate compact contextLabel="M2 Core Brain" />
+            <Suspense fallback={<div className="py-4 flex justify-center"><Loader2 className="w-4 h-4 animate-spin text-stone-500" /></div>}>
+              <M2MasterGate compact contextLabel="M2 Core Brain" />
+            </Suspense>
             <div className="space-y-3 pt-2 border-t border-stone-300 dark:border-stone-800">
               <div className="flex items-center justify-between">
                 <div>
@@ -2330,7 +2357,9 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
         {activeSection === 'about' && (
           <div className="space-y-4">
             <h3 className="font-semibold text-stone-900 dark:text-stone-100 text-sm">About M2 Intelligence AI</h3>
-            <LegalPrivacyPanel />
+            <Suspense fallback={<div className="py-4 flex justify-center"><Loader2 className="w-4 h-4 animate-spin text-stone-500" /></div>}>
+              <LegalPrivacyPanel />
+            </Suspense>
             <div className="p-3 bg-stone-300/60 dark:bg-[#181818] rounded-xl space-y-2 border border-stone-400/60 dark:border-stone-700">
               <div className="flex justify-between">
                 <span className="text-stone-600 dark:text-stone-400">Default Persona</span>
@@ -2457,14 +2486,22 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
         )}
 
         {/* Independent Module: M2 Child Tracking Connector */}
-        {activeSection === 'child_tracking' && masterAuth.authorized && <M2ChildTrackingConnectorPanel />}
+        {activeSection === 'child_tracking' && masterAuth.authorized && (
+          <Suspense fallback={<div className="py-6 flex justify-center"><Loader2 className="w-4 h-4 animate-spin text-stone-500" /></div>}>
+            <M2ChildTrackingConnectorPanel />
+          </Suspense>
+        )}
       </div>
         </>
       )}
-      <HotelOnlineHub
-        isOpen={showHotelOnlineHub}
-        onClose={() => setShowHotelOnlineHub(false)}
-      />
+      {showHotelOnlineHub && (
+        <Suspense fallback={null}>
+          <HotelOnlineHub
+            isOpen={showHotelOnlineHub}
+            onClose={() => setShowHotelOnlineHub(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

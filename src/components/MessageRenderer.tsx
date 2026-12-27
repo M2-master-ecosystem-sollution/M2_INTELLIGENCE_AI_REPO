@@ -33,11 +33,7 @@ import type {
   GroundingSource,
   ReasoningEngineProfile,
 } from '../core/contracts/neural.js';
-import {
-  downloadAsExcel,
-  downloadAsPdf,
-  parseMarkdownForExport,
-} from '../utils/chatFileExporter.js';
+import { deriveExportFileBaseName } from '../utils/chatExportIntent.js';
 import { sanitizeCmdInstructionPayload } from '../utils/cmdSanitizer.js';
 import { CmdActionStatusStore } from '../core/chat/CmdActionStatusStore.js';
 
@@ -158,12 +154,13 @@ const MessageRendererComponent: React.FC<MessageRendererProps> = ({
   }, []);
   void actionStatusRev;
 
-  const handleTriggerFileDownload = (format: 'pdf' | 'excel') => {
+  const handleTriggerFileDownload = async (format: 'pdf' | 'excel') => {
     try {
+      const exporter = await import('../utils/chatFileExporter.js');
       if (format === 'pdf') {
-        downloadAsPdf(safeContent, downloadTitleHint);
+        exporter.downloadAsPdf(safeContent, downloadTitleHint);
       } else {
-        downloadAsExcel(safeContent, downloadTitleHint);
+        exporter.downloadAsExcel(safeContent, downloadTitleHint);
       }
       setDownloadedFormat(format);
       setTimeout(() => setDownloadedFormat((prev) => (prev === format ? null : prev)), 3000);
@@ -567,7 +564,7 @@ const MessageRendererComponent: React.FC<MessageRendererProps> = ({
     Boolean(showDownloadLinks);
 
   const exportFileBase = shouldShowDownloadLinks
-    ? parseMarkdownForExport(safeContent, downloadTitleHint).fileBaseName
+    ? deriveExportFileBaseName(safeContent, downloadTitleHint)
     : 'M2_Export';
 
   // Keep optional metadata props referenced without displaying reasoning/thought cards in result output
