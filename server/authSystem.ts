@@ -956,6 +956,7 @@ export function createAuthRouter(): express.Router {
     }
 
     const users = loadUsers();
+    const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
     const baseUsername = email.split('@')[0].replace(/[^a-z0-9._-]/gi, '').slice(0, 32) || 'user';
     const emailTaken = users.some((u) => u.email?.toLowerCase() === email);
     if (emailTaken) {
@@ -966,13 +967,37 @@ export function createAuthRouter(): express.Router {
       });
     }
 
-    let candidateUsername = baseUsername;
-    if (users.some((u) => u.username.toLowerCase() === candidateUsername.toLowerCase())) {
-      candidateUsername = `${baseUsername}_${crypto.randomBytes(2).toString('hex')}`;
+    let candidateUsername: string;
+    if (rawUsername) {
+      if (!/^[a-z0-9._-]{3,32}$/i.test(rawUsername)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_USERNAME',
+          error: 'Username must be 3-32 characters (letters, numbers, ., _, -).',
+        });
+      }
+      if (users.some((u) => u.username.toLowerCase() === rawUsername.toLowerCase())) {
+        return res.status(409).json({
+          success: false,
+          code: 'USERNAME_EXISTS',
+          error: 'This username is already taken. Please choose another or leave blank.',
+        });
+      }
+      candidateUsername = rawUsername;
+    } else if (!users.some((u) => u.username.toLowerCase() === 'm2master')) {
+      candidateUsername = 'M2master';
+    } else {
+      candidateUsername = baseUsername;
+      if (users.some((u) => u.username.toLowerCase() === candidateUsername.toLowerCase())) {
+        candidateUsername = `${baseUsername}_${crypto.randomBytes(2).toString('hex')}`;
+      }
     }
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const localDisplay = baseUsername.charAt(0).toUpperCase() + baseUsername.slice(1);
+    const localDisplay =
+      rawUsername || candidateUsername === 'M2master'
+        ? candidateUsername
+        : baseUsername.charAt(0).toUpperCase() + baseUsername.slice(1);
     const requestedSaveLogin =
       typeof req.body?.saveLoginInfo === 'boolean' ? req.body.saveLoginInfo : true;
     const newUser: StoredAppUserWithPrefs = {

@@ -518,14 +518,17 @@ export class AuthClient {
     password: string,
     confirmPassword: string,
     rememberMe = false,
-    saveLoginInfo: boolean = this.state.keepSavingLoginInfo
+    saveLoginInfo: boolean = this.state.keepSavingLoginInfo,
+    username?: string
   ): Promise<AuthActionResult> {
     this.persistLocalKeepSavingPreference(saveLoginInfo);
     try {
+      const cleanUsername = typeof username === 'string' ? username.trim() : '';
       const res = await this.authFetch('/api/auth/signup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(cleanUsername ? { username: cleanUsername } : {}),
           email: email.trim(),
           password,
           confirmPassword,

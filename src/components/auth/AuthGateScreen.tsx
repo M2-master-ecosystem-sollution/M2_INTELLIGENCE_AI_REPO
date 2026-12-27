@@ -54,6 +54,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const [showCredentialClipboard, setShowCredentialClipboard] = useState(false);
 
   // Signup form state
+  const [signupUsername, setSignupUsername] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirm, setSignupConfirm] = useState('');
@@ -215,6 +216,11 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setInfoMsg(null);
 
     const cleanEmail = signupEmail.trim().toLowerCase();
+    const cleanUsername = signupUsername.trim();
+    if (cleanUsername && !/^[a-z0-9._-]{3,32}$/i.test(cleanUsername)) {
+      setErrorMsg('Username must be 3-32 characters (letters, numbers, ., _, -).');
+      return;
+    }
     if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(cleanEmail)) {
       setErrorMsg('Please enter a valid email address.');
       return;
@@ -237,7 +243,8 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
         signupPassword,
         signupConfirm,
         rememberMe,
-        shouldSave
+        shouldSave,
+        cleanUsername || undefined
       );
       if (!result.success) {
         setErrorMsg(result.error || 'Could not create account.');
@@ -456,7 +463,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                               setSelectedVaultAccount(null);
                             }
                           }}
-                          placeholder="Username"
+                          placeholder="Username or Email"
                           className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/88 hover:bg-white border border-stone-200/95 hover:border-stone-500/80 text-sm text-stone-900 placeholder:text-stone-400 shadow-[0_4px_14px_-4px_rgba(15,23,42,0.14)] hover:shadow-[0_10px_24px_-4px_rgba(15,23,42,0.24)] hover:-translate-y-0.5 focus:outline-hidden focus:border-stone-900 focus:bg-white focus:shadow-[0_12px_28px_-4px_rgba(15,23,42,0.28)] transition-all duration-200"
                         />
                       </div>
@@ -570,12 +577,26 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 >
                   <div className="space-y-3">
                     <div className="relative">
+                      <User className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="auth-signup-username"
+                        name="username"
+                        type="text"
+                        autoFocus
+                        autoComplete="username"
+                        value={signupUsername}
+                        onChange={(e) => setSignupUsername(e.target.value)}
+                        placeholder="Username (default: M2master)"
+                        className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/88 hover:bg-white border border-stone-200/95 hover:border-stone-500/80 text-sm text-stone-900 placeholder:text-stone-400 shadow-[0_4px_14px_-4px_rgba(15,23,42,0.14)] hover:shadow-[0_10px_24px_-4px_rgba(15,23,42,0.24)] hover:-translate-y-0.5 focus:outline-hidden focus:border-stone-900 focus:bg-white focus:shadow-[0_12px_28px_-4px_rgba(15,23,42,0.28)] transition-all duration-200"
+                      />
+                    </div>
+
+                    <div className="relative">
                       <Mail className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id="auth-signup-email"
                         name="email"
                         type="email"
-                        autoFocus
                         autoComplete="email"
                         value={signupEmail}
                         onChange={(e) => setSignupEmail(e.target.value)}

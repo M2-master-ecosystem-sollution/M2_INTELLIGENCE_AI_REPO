@@ -247,8 +247,8 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
         aria-label="Navigation Drawer"
         className={`m2-nav-surface bg-[linear-gradient(120deg,#dfe4ec_0%,#d0def2_38%,#dde3ec_68%,#d4e1f4_100%)] dark:bg-[linear-gradient(120deg,#181c23_0%,#172336_38%,#191d25_68%,#182438_100%)] text-stone-900 dark:text-stone-100 border-r border-[#bfd0e6] dark:border-[#2a384d] flex flex-col overflow-hidden ${
           isDesktopDocked
-            ? 'relative z-20 w-72 xl:w-80 shrink-0 h-full shadow-sm'
-            : 'fixed inset-y-0 left-0 z-50 w-[88vw] xs:w-[84vw] sm:w-80 md:w-84 max-w-sm shadow-2xl animate-in slide-in-from-left duration-250 ease-out'
+            ? 'relative z-20 w-56 xl:w-60 shrink-0 h-full shadow-sm'
+            : 'fixed inset-y-0 left-0 z-50 w-[68vw] max-w-[260px] shadow-2xl animate-in slide-in-from-left duration-250 ease-out'
         }`}
       >
         {/* Drawer Inner Settings Subview (if active) */}
@@ -275,11 +275,11 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
 
         {/* Top Header - compact to maximize chat list space */}
         <div className="m2-nav-header px-3 py-2.5 border-b border-[#bfd0e6] dark:border-[#2a384d] bg-white/35 dark:bg-[#131b28]/60 text-stone-900 dark:text-stone-100 flex items-center justify-between shadow-xs">
-          <div className="flex items-center gap-2">
-            <div className="m2-auth-badge w-6 h-6 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 flex items-center justify-center font-black text-[11px] shadow-sm">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="m2-auth-badge w-6 h-6 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 flex items-center justify-center font-black text-[11px] shadow-sm shrink-0">
               M2
             </div>
-            <span className="font-semibold text-xs tracking-tight text-stone-900 dark:text-stone-100">
+            <span className="font-semibold text-xs tracking-tight text-stone-900 dark:text-stone-100 truncate">
               M2 Intelligence AI
             </span>
           </div>
@@ -304,13 +304,13 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                 closeOnMobileOnly();
                 onOpenNotes();
               }}
-              className="m2-skin-card w-full py-1.5 px-3 bg-white/50 hover:bg-white/75 dark:bg-[#1b2434]/80 dark:hover:bg-[#222e42] text-stone-900 dark:text-stone-100 border border-[#b8cae2] dark:border-[#2c3c54] rounded-xl text-xs font-medium flex items-center justify-between transition cursor-pointer"
+              className="m2-skin-card w-full py-1.5 px-2.5 bg-white/50 hover:bg-white/75 dark:bg-[#1b2434]/80 dark:hover:bg-[#222e42] text-stone-900 dark:text-stone-100 border border-[#b8cae2] dark:border-[#2c3c54] rounded-xl text-xs font-medium flex items-center justify-between gap-1.5 transition cursor-pointer"
             >
-              <span className="flex items-center gap-2">
-                <StickyNote className="w-3.5 h-3.5 text-stone-700 dark:text-stone-300" />
-                Notes &amp; Universal Search
+              <span className="flex items-center gap-1.5 min-w-0">
+                <StickyNote className="w-3.5 h-3.5 text-stone-700 dark:text-stone-300 shrink-0" />
+                <span className="truncate">Notes &amp; Search</span>
               </span>
-              <Search className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
+              <Search className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400 shrink-0" />
             </button>
           </div>
         )}
@@ -448,17 +448,17 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                 onNewChat();
                 closeOnMobileOnly();
               }}
-              className="m2-skin-primary-btn flex-1 py-2 px-3 bg-stone-900 hover:bg-stone-800 active:bg-stone-950 dark:bg-[#1e293b] dark:hover:bg-[#273549] text-white border border-stone-800 dark:border-[#364863] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+              className="m2-skin-primary-btn flex-1 min-w-0 py-2 px-2.5 bg-stone-900 hover:bg-stone-800 active:bg-stone-950 dark:bg-[#1e293b] dark:hover:bg-[#273549] text-white border border-stone-800 dark:border-[#364863] rounded-xl text-xs font-semibold flex items-center justify-center gap-1 shadow-xs transition cursor-pointer whitespace-nowrap"
               title="Start a new chat"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>{t.newChat}</span>
+              <span className="truncate">{t.newChat}</span>
             </button>
 
             <button
               onClick={() => setIsSettingsOpen(true)}
               id="navbar-settings-btn"
-              className="m2-skin-card px-2.5 py-2 text-stone-900 dark:text-stone-100 hover:text-stone-950 dark:hover:text-white bg-white/55 dark:bg-[#1a2333]/85 hover:bg-white/80 dark:hover:bg-[#222f43] border border-[#b8cae2] dark:border-[#2c3c54] rounded-xl flex items-center justify-center gap-1 text-xs font-semibold transition cursor-pointer shadow-xs shrink-0"
+              className="m2-skin-card px-2 py-2 text-stone-900 dark:text-stone-100 hover:text-stone-950 dark:hover:text-white bg-white/55 dark:bg-[#1a2333]/85 hover:bg-white/80 dark:hover:bg-[#222f43] border border-[#b8cae2] dark:border-[#2c3c54] rounded-xl flex items-center justify-center gap-1 text-xs font-semibold transition cursor-pointer shadow-xs shrink-0 whitespace-nowrap"
               title="Open Settings (Account, Support, Themes & Controls)"
               aria-label="Open Settings"
             >

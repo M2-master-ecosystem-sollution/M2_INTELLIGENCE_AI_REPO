@@ -328,12 +328,18 @@ export default function App() {
   const isGateCleared = authState.authenticated;
   const [gateVisible, setGateVisible] = useState(false);
   const [hasEnteredPortal, setHasEnteredPortal] = useState(false);
+  const prevAuthenticatedRef = useRef(false);
 
   useEffect(() => {
-    if (!authState.loading && !isGateCleared) {
-      setGateVisible(true);
-      setHasEnteredPortal(false);
-      navManager.resetAll();
+    if (!authState.loading) {
+      if (!isGateCleared) {
+        setGateVisible(true);
+        if (prevAuthenticatedRef.current) {
+          setHasEnteredPortal(false);
+        }
+        navManager.resetAll();
+      }
+      prevAuthenticatedRef.current = isGateCleared;
     }
   }, [authState.loading, isGateCleared, navManager]);
 
@@ -404,15 +410,14 @@ export default function App() {
 
   if (authState.loading) {
     return (
-      <div className="m2-auth-loading min-h-screen w-screen bg-[radial-gradient(circle_at_top,#fafbfc_0%,#eff2f6_52%,#e5e9f0_100%)] flex flex-col items-center justify-center p-4 text-stone-800">
-        <div className="m2-auth-badge w-11 h-11 rounded-2xl bg-[#1c1c1e] text-white flex items-center justify-center font-black text-sm shadow-md mb-3">
-          M2
-        </div>
-        <div className="flex items-center gap-2 text-xs font-medium text-stone-600">
-          <Loader2 className="w-4 h-4 animate-spin text-stone-800" />
-          <span>Checking session...</span>
-        </div>
-      </div>
+      <>
+        <UniversalSplashScreen
+          appId={ACTIVE_M2_SPLASH_ID}
+          isCheckingSession={true}
+          onEnterPortal={() => setHasEnteredPortal(true)}
+        />
+        <BackSafetyDialog />
+      </>
     );
   }
 
