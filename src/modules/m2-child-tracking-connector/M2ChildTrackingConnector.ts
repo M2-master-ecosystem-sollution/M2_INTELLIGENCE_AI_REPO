@@ -57,6 +57,7 @@ import {
   type ConnectorConnectionStatus,
   type ConnectorSavedState,
   type DiagnosticEventEntry,
+  type DynamicRuntimeTelemetry,
   type EndpointValidationResult,
   type HeartbeatStatusSnapshot,
   type ImportedM2Configuration,
@@ -64,8 +65,11 @@ import {
   type LocationTelemetryStatus,
   type M2ChildTrackingConnectorOptions,
   type M2ConnectionStatusReport,
+  type ManifestRegenerationReason,
+  type RegistrationLockRecord,
   type RemoteCommandProcessResult,
   type RemoteLifecycleCommand,
+  type StaticRegistrationIdentity,
 } from './contracts.js';
 import { hmacSha256Hex, sha256Hex, timingSafeHexEqual } from './cryptoHelper.js';
 import {
@@ -110,6 +114,9 @@ export interface ConnectorStateSnapshot {
   readonly syncStatus: SyncStatusSnapshot;
   readonly tokenValid: boolean;
   readonly tokenExpiresAt?: number;
+  readonly registrationLock: RegistrationLockRecord | null;
+  readonly staticIdentity: StaticRegistrationIdentity;
+  readonly dynamicTelemetry: DynamicRuntimeTelemetry;
   readonly diagnosticLogs: readonly DiagnosticEventEntry[];
 }
 
@@ -117,6 +124,40 @@ const SAVED_STATE_KEY = 'm2_child_tracking_connector_state_v2';
 const INSTALLATION_ID_KEY = 'm2_uctc_installation_id_v1';
 const IMPORTED_CONFIG_KEY = 'm2_uctc_imported_config_v1';
 const COMMAND_REPLAY_KEY = 'm2_uctc_command_replay_v1';
+const REGISTRATION_LOCK_KEY = 'm2_uctc_registration_lock_v1';
+
+const ALLOWED_REGENERATION_REASONS = new Set<ManifestRegenerationReason>([
+  'new_installation',
+  'breaking_contract_migration',
+  'authorized_reregistration',
+]);
+
+function detectDeviceTimezone(): string | null {
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      return typeof tz === 'string' && tz.trim() ? tz.trim() : null;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function detectNetworkType(): string | null {
+  try {
+    if (typeof navigator !== 'undefined') {
+      const nav = navigator as Navigator & {
+        connection?: { effectiveType?: string; type?: string };
+      };
+      const t = nav.connection?.type || nav.connection?.effectiveType;
+      return typeof t === 'string' && t.trim() ? t.trim() : null;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
 
 const DEFAULT_CAPABILITIES = [
   'registration',
@@ -216,6 +257,22 @@ export class M2ChildTrackingConnector {
   private currentLocation: LocationFix | null = null;
   private lastCaptureError?: string;
   private lastCapturedAt?: number;
+  private lastSuccessfulLocationUpdateAt: number | null = null;
+
+  // One-time manifest registration lock & dynamic runtime telemetry
+  private registrationLock: RegistrationLockRecord | null = null;
+  private detectedTimezone: string | null = detectDeviceTimezone();
+  private networkType: string | null = detectNetworkType();
+  private networkConnectivityStatus: 'online' | 'offline' | 'reconnected' =
+    typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'online';
+  private networkChangeCount = 0;
+  private timezoneChangeCount = 0;
+  private lastGeoMeta: { country: string | null; region: string | null; city: string | null } = {
+    country: null,
+    region: null,
+    city: null,
+  };
+  private lastTelemetryUpdatedAt = Date.now();
 
   // Replay cache & local diagnostic log ring buffer
   private seenCommandIds = new Set<string>();
@@ -225,6 +282,9 @@ export class M2ChildTrackingConnector {
 
   private onlineEventListener?: () => void;
   private offlineEventListener?: () => void;
+  private visibilityEventListener?: () => void;
+  private focusEventListener?: () => void;
+  private connectionChangeListener?: () => void;
 
   constructor(options: M2ChildTrackingConnectorOptions = {}) {
     this.identity = options.identityAdapter || {
@@ -268,6 +328,7 @@ export class M2ChildTrackingConnector {
     }
 
     this.loadCommandReplayCache();
+    this.registrationLock = this.readRegistrationLock();
     this.savedState = this.readSavedState();
     this.importedConfig = this.readImportedConfig();
     this.endpoint = this.savedState?.endpoint || this.importedConfig?.apiEndpoint || options.defaultEndpoint || '';
@@ -321,14 +382,266 @@ export class M2ChildTrackingConnector {
     this.offlineEventListener = () => {
       void this.setNetworkOnline(false);
     };
+    this.visibilityEventListener = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void this.handleAppResume();
+      }
+    };
+    this.focusEventListener = () => {
+      void this.handleAppResume();
+    };
     window.addEventListener('online', this.onlineEventListener);
     window.addEventListener('offline', this.offlineEventListener);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.visibilityEventListener);
+    }
+    window.addEventListener('focus', this.focusEventListener);
+
+    if (typeof navigator !== 'undefined') {
+      const nav = navigator as Navigator & {
+        connection?: { addEventListener?: (e: string, fn: () => void) => void };
+      };
+      if (nav.connection && typeof nav.connection.addEventListener === 'function') {
+        this.connectionChangeListener = () => {
+          void this.handleNetworkEnvironmentChange();
+        };
+        nav.connection.addEventListener('change', this.connectionChangeListener);
+      }
+    }
   }
 
   private detachNetworkListeners(): void {
     if (typeof window === 'undefined' || typeof window.removeEventListener !== 'function') return;
     if (this.onlineEventListener) window.removeEventListener('online', this.onlineEventListener);
     if (this.offlineEventListener) window.removeEventListener('offline', this.offlineEventListener);
+    if (this.focusEventListener) window.removeEventListener('focus', this.focusEventListener);
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function' && this.visibilityEventListener) {
+      document.removeEventListener('visibilitychange', this.visibilityEventListener);
+    }
+    if (typeof navigator !== 'undefined' && this.connectionChangeListener) {
+      const nav = navigator as Navigator & {
+        connection?: { removeEventListener?: (e: string, fn: () => void) => void };
+      };
+      nav.connection?.removeEventListener?.('change', this.connectionChangeListener);
+    }
+  }
+
+  private readRegistrationLock(): RegistrationLockRecord | null {
+    try {
+      const raw = this.storage.getItem(REGISTRATION_LOCK_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as RegistrationLockRecord;
+      if (!parsed || !parsed.appId || !parsed.registrationId) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeRegistrationLock(record: RegistrationLockRecord | null): void {
+    this.registrationLock = record;
+    if (record) {
+      this.storage.setItem(REGISTRATION_LOCK_KEY, JSON.stringify(record));
+    } else {
+      this.storage.removeItem(REGISTRATION_LOCK_KEY);
+    }
+  }
+
+  public canRegenerateManifest(reason?: ManifestRegenerationReason): {
+    allowed: boolean;
+    reason: string;
+  } {
+    if (!this.registrationLock?.locked) {
+      return { allowed: true, reason: 'Initial manifest not yet registered.' };
+    }
+    if (reason && ALLOWED_REGENERATION_REASONS.has(reason)) {
+      return {
+        allowed: true,
+        reason: `Permitted migration reason: ${reason}.`,
+      };
+    }
+    return {
+      allowed: false,
+      reason:
+        'Manifest is permanently registered and locked. Location, city, state, country, IP, network, timezone changes, restarts, and normal version updates never require regenerating the manifest.',
+    };
+  }
+
+  public recordExternalManifestRegistration(params: {
+    appId: string;
+    registrationId: string;
+    installationId?: string;
+    packageId?: string | null;
+    appName?: string;
+    appVersion?: string;
+    organization?: string;
+    owner?: string;
+    contractVersion?: string;
+    registeredCapabilities?: readonly string[];
+    manifestGenerationId?: string | null;
+    schemaVersion?: string;
+    registeredAt?: number;
+  }): RegistrationLockRecord {
+    const meta = this.resolveChildAppMetadata();
+    const lock: RegistrationLockRecord = {
+      locked: true,
+      appId: params.appId,
+      registrationId: params.registrationId,
+      installationId: params.installationId || this.installationId,
+      packageId: params.packageId ?? null,
+      appName: params.appName || meta.appName,
+      appVersion: params.appVersion || meta.appVersion,
+      organization: params.organization || 'M2 Master Software and Digital Solutions',
+      owner: params.owner || 'M2master',
+      contractVersion: params.contractVersion || CANONICAL_API_CONTRACT,
+      registeredCapabilities: params.registeredCapabilities || meta.capabilities,
+      manifestGenerationId: params.manifestGenerationId ?? null,
+      schemaVersion: params.schemaVersion || '2.0.0-M2UTR',
+      registeredAt: params.registeredAt || this.registrationLock?.registeredAt || Date.now(),
+      lastVerifiedAt: Date.now(),
+      regenerationPolicy: 'identity_or_contract_migration_only',
+    };
+    this.writeRegistrationLock(lock);
+    this.pushDiagnostic('info', 'registration', `Locked one-time manifest registration (${lock.appId} / ${lock.registrationId}).`);
+    this.notify();
+    return lock;
+  }
+
+  public getStaticRegistrationIdentity(): StaticRegistrationIdentity {
+    const appReg = this.enrollmentAdapter.getAppRegistration();
+    const lock = this.registrationLock;
+    const meta = this.resolveChildAppMetadata();
+    return {
+      appId: lock?.appId || appReg?.appId || meta.appId,
+      registrationId: lock?.registrationId || appReg?.registrationId || meta.registrationId || null,
+      installationId: lock?.installationId || this.installationId,
+      packageId: lock?.packageId ?? null,
+      appName: lock?.appName || appReg?.appName || meta.appName,
+      appVersion: lock?.appVersion || appReg?.appVersion || meta.appVersion,
+      organization: lock?.organization || 'M2 Master Software and Digital Solutions',
+      owner: lock?.owner || 'M2master',
+      contractVersion: lock?.contractVersion || appReg?.contractVersion || CANONICAL_API_CONTRACT,
+      registeredCapabilities: lock?.registeredCapabilities || appReg?.capabilities || meta.capabilities,
+      registeredAt: lock?.registeredAt || appReg?.registeredAt || appReg?.createdAt || null,
+      locked: Boolean(lock?.locked),
+    };
+  }
+
+  public getDynamicRuntimeTelemetry(): DynamicRuntimeTelemetry {
+    const locStatus = this.getLocationTelemetryStatus();
+    const activeFix = this.currentLocation || locStatus.lastKnownLocation;
+    const isOffline =
+      !this.networkOnline ||
+      this.consecutiveHeartbeatFailures >= 2 ||
+      this.apiConnector.getConnectivity() === 'offline';
+    const runtimeHealth: DynamicRuntimeTelemetry['runtimeHealth'] = isOffline
+      ? 'offline'
+      : this.consecutiveHeartbeatFailures > 0 || this.lastCaptureError
+      ? 'degraded'
+      : 'healthy';
+
+    return {
+      latitude: activeFix ? activeFix.latitude : null,
+      longitude: activeFix ? activeFix.longitude : null,
+      accuracyMeters: activeFix ? activeFix.accuracyMeters : null,
+      locationTimestamp: activeFix ? activeFix.timestamp : null,
+      locationSource: activeFix?.locationSource || activeFix?.providerSource || null,
+      country: activeFix?.country ?? this.lastGeoMeta.country,
+      region: activeFix?.region ?? this.lastGeoMeta.region,
+      city: activeFix?.city ?? this.lastGeoMeta.city,
+      timezone: this.detectedTimezone,
+      networkConnectivityStatus: isOffline ? 'offline' : this.networkConnectivityStatus,
+      networkType: this.networkType,
+      networkChangeCount: this.networkChangeCount,
+      timezoneChangeCount: this.timezoneChangeCount,
+      lastSuccessfulLocationUpdateAt: this.lastSuccessfulLocationUpdateAt,
+      lastHeartbeatAt: this.lastHeartbeatSuccessAt ?? null,
+      lastSeenAt: this.lastOnlineAt ?? this.lastHeartbeatSuccessAt ?? null,
+      runtimeHealth,
+      applicationStatus: this.getCanonicalConnectionState(),
+      locationAvailability: locStatus.availability,
+      updatedAt: this.lastTelemetryUpdatedAt,
+    };
+  }
+
+  private refreshTimezoneAndNetworkMeta(): { timezoneChanged: boolean; networkChanged: boolean } {
+    const nextTz = detectDeviceTimezone();
+    let timezoneChanged = false;
+    if (nextTz && nextTz !== this.detectedTimezone) {
+      if (this.detectedTimezone) {
+        this.timezoneChangeCount++;
+        timezoneChanged = true;
+      }
+      this.detectedTimezone = nextTz;
+    }
+
+    const nextNet = detectNetworkType();
+    let networkChanged = false;
+    if (nextNet !== null && nextNet !== this.networkType) {
+      if (this.networkType !== null) {
+        this.networkChangeCount++;
+        networkChanged = true;
+      }
+      this.networkType = nextNet;
+    }
+    this.lastTelemetryUpdatedAt = Date.now();
+    return { timezoneChanged, networkChanged };
+  }
+
+  public async handleNetworkEnvironmentChange(options?: {
+    networkType?: string | null;
+    timezone?: string | null;
+  }): Promise<void> {
+    const hasExplicitNet = options?.networkType !== undefined;
+    const hasExplicitTz = options?.timezone !== undefined;
+    if (hasExplicitNet && options.networkType !== this.networkType) {
+      this.networkType = options.networkType;
+      this.networkChangeCount++;
+    }
+    if (hasExplicitTz && options.timezone !== this.detectedTimezone) {
+      this.detectedTimezone = options.timezone;
+      this.timezoneChangeCount++;
+    }
+    if (!hasExplicitNet || !hasExplicitTz) {
+      const nextTz = !hasExplicitTz ? detectDeviceTimezone() : null;
+      if (nextTz && nextTz !== this.detectedTimezone) {
+        if (this.detectedTimezone) this.timezoneChangeCount++;
+        this.detectedTimezone = nextTz;
+      }
+      const nextNet = !hasExplicitNet ? detectNetworkType() : null;
+      if (!hasExplicitNet && nextNet !== this.networkType) {
+        if (this.networkType !== null) this.networkChangeCount++;
+        this.networkType = nextNet;
+      }
+    }
+    this.lastTelemetryUpdatedAt = Date.now();
+    this.pushDiagnostic('info', 'connection', `Network/environment updated (net=${this.networkType || 'unknown'}, tz=${this.detectedTimezone || 'unknown'}). Registration identity unchanged.`);
+    if (this.status === 'Connected' && !this.registrationRevoked && this.networkOnline) {
+      this.consecutiveHeartbeatFailures = 0;
+      if (this.autoStartHeartbeat) {
+        this.startHeartbeat();
+      }
+      await this.sendHeartbeat();
+      await this.flushOfflineQueue();
+    }
+    this.notify();
+  }
+
+  public async handleAppResume(): Promise<void> {
+    this.refreshTimezoneAndNetworkMeta();
+    if (this.registrationRevoked || this.status !== 'Connected') return;
+    if (this.networkOnline) {
+      if (this.autoStartHeartbeat) {
+        this.startHeartbeat();
+      }
+      await this.sendHeartbeat();
+      await this.flushOfflineQueue();
+    }
+    // Automatically refresh location ONLY if tracking is active & permission/consent granted
+    if (this.locationAdapter.isSharingActive() && this.permissionManager.canTrack(this.trackingMode)) {
+      await this.synchronizeTrackingData();
+    }
+    this.notify();
   }
 
   private pushDiagnostic(
@@ -730,18 +1043,30 @@ export class M2ChildTrackingConnector {
   public async setNetworkOnline(online: boolean): Promise<void> {
     const wasOffline = !this.networkOnline;
     this.networkOnline = online;
+    this.refreshTimezoneAndNetworkMeta();
 
     if (!online) {
+      this.networkConnectivityStatus = 'offline';
       this.lastHeartbeatError = 'Network connection lost.';
       this.pushDiagnostic('warn', 'connection', 'Device transitioned OFFLINE; preserving tracking & sync queue.');
       this.notify();
       return;
     }
 
+    if (wasOffline) {
+      this.networkConnectivityStatus = 'reconnected';
+      this.networkChangeCount++;
+    } else {
+      this.networkConnectivityStatus = 'online';
+    }
+
     if (wasOffline && this.status === 'Connected' && !this.registrationRevoked) {
       this.lastHeartbeatError = undefined;
       this.consecutiveHeartbeatFailures = 0;
-      this.pushDiagnostic('info', 'connection', 'Network connectivity restored; triggering heartbeat and offline sync.');
+      this.pushDiagnostic('info', 'connection', 'Network connectivity restored; resuming heartbeat and offline sync.');
+      if (this.autoStartHeartbeat) {
+        this.startHeartbeat();
+      }
       await this.sendHeartbeat();
       await this.flushOfflineQueue();
     }
@@ -848,11 +1173,86 @@ export class M2ChildTrackingConnector {
     } else {
       this.registrationRevoked = false;
       this.lastError = undefined;
+      if (res.data?.appId && res.data?.registrationId) {
+        this.recordExternalManifestRegistration({
+          appId: res.data.appId,
+          registrationId: res.data.registrationId,
+          installationId: res.data.installationId || meta.installationId,
+          appName: res.data.appName || meta.appName,
+          appVersion: res.data.appVersion || meta.appVersion,
+          contractVersion: res.data.contractVersion || CANONICAL_API_CONTRACT,
+          registeredCapabilities: res.data.capabilities || meta.capabilities,
+          registeredAt: res.data.registeredAt || res.data.createdAt,
+        });
+      }
       this.statusMessage = `Registered '${meta.appName}' (${res.data?.registrationId || res.data?.appCredentialId}) with M2 Master.`;
       this.pushDiagnostic('info', 'registration', `Registered app '${meta.appId}' (${res.data?.registrationId}).`);
     }
     this.notify();
     return res;
+  }
+
+  public async recoverRegistrationWithCredentials(params: {
+    appId: string;
+    registrationId: string;
+    appSecret: string;
+    endpointOverride?: string;
+  }): Promise<{
+    success: boolean;
+    error?: string;
+    registration?: RegistrationLockRecord;
+  }> {
+    const raw = params.endpointOverride !== undefined ? params.endpointOverride : this.endpoint;
+    const check = this.validateEndpoint(raw);
+    if (!check.valid) {
+      return { success: false, error: check.reason || 'Valid M2 Master endpoint is required for recovery.' };
+    }
+    this.endpoint = check.normalizedEndpoint;
+    this.apiConnector.setBaseEndpoint(check.normalizedEndpoint);
+
+    const meta = this.resolveChildAppMetadata();
+    const res = await this.apiConnector.recoverRegistration({
+      appId: params.appId,
+      registrationId: params.registrationId,
+      appSecret: params.appSecret,
+      installationId: this.installationId,
+      appVersion: meta.appVersion,
+    });
+    if (!res.success || !res.data?.recovered) {
+      return { success: false, error: res.error?.message || 'Registration recovery rejected by M2 Master.' };
+    }
+
+    this.enrollmentAdapter.setRecoveredAppRegistration(
+      {
+        appId: res.data.appId,
+        registrationId: res.data.registrationId,
+        appName: res.data.appName,
+        appVersion: res.data.appVersion || meta.appVersion,
+        contractVersion: res.data.contractVersion,
+        installationId: res.data.installationId || this.installationId,
+        classification: this.identity.getApplicationClassification(),
+        appCredentialId: 'recovered',
+        status: 'active',
+        registeredAt: res.data.registeredAt,
+        createdAt: res.data.registeredAt,
+      },
+      params.appSecret
+    );
+    this.registrationRevoked = false;
+    const lock = this.recordExternalManifestRegistration({
+      appId: res.data.appId,
+      registrationId: res.data.registrationId,
+      installationId: res.data.installationId || this.installationId,
+      appName: res.data.appName,
+      appVersion: res.data.appVersion || meta.appVersion,
+      contractVersion: res.data.contractVersion,
+      registeredAt: res.data.registeredAt,
+    });
+    this.status = 'Authorization Required';
+    this.statusMessage = `Recovered original registration '${res.data.appId}' (${res.data.registrationId}) without creating a duplicate.`;
+    this.pushDiagnostic('info', 'registration', this.statusMessage);
+    this.notify();
+    return { success: true, registration: lock };
   }
 
   public async startFreshRegistration(endpointOverride?: string): Promise<{
@@ -864,6 +1264,7 @@ export class M2ChildTrackingConnector {
     this.stopHeartbeat();
     this.locationAdapter.stopPeriodicCapture();
     this.enrollmentAdapter.resetLocalEnrollment();
+    this.writeRegistrationLock(null);
     this.registrationRevoked = false;
     this.lastError = undefined;
     if (this.savedState) {
@@ -1274,9 +1675,12 @@ export class M2ChildTrackingConnector {
   // Heartbeat & Online Status Service (Section 3 — Independent of GPS Tracking)
   // =========================================================================
   public startHeartbeat(intervalMs?: number): void {
-    if (intervalMs && intervalMs >= 50) {
-      this.heartbeatIntervalMs = intervalMs;
+    const requestedInterval = intervalMs && intervalMs >= 50 ? intervalMs : this.heartbeatIntervalMs;
+    // Prevent duplicate heartbeat timers when already active at the same interval
+    if (this.heartbeatTimer !== null && requestedInterval === this.heartbeatIntervalMs) {
+      return;
     }
+    this.heartbeatIntervalMs = requestedInterval;
     this.stopHeartbeat();
     if (this.status !== 'Connected' || this.registrationRevoked) {
       return;
@@ -1335,9 +1739,26 @@ export class M2ChildTrackingConnector {
     this.heartbeatInFlight = true;
 
     try {
+      const staticId = this.getStaticRegistrationIdentity();
+      const dynamic = this.getDynamicRuntimeTelemetry();
+      // Only include coordinates in heartbeat when user has active tracking permission & consent
+      const permittedLocation =
+        this.locationAdapter.isSharingActive() && this.permissionManager.canTrack(this.trackingMode) && this.currentLocation
+          ? {
+              latitude: this.currentLocation.latitude,
+              longitude: this.currentLocation.longitude,
+              accuracyMeters: this.currentLocation.accuracyMeters,
+              timestamp: this.currentLocation.timestamp,
+              locationSource: this.currentLocation.locationSource || this.currentLocation.providerSource,
+              country: this.currentLocation.country ?? null,
+              region: this.currentLocation.region ?? null,
+              city: this.currentLocation.city ?? null,
+            }
+          : null;
+
       const res = await this.apiConnector.sendHeartbeat({
-        appId: appReg?.appId || meta.appId,
-        registrationId: appReg?.registrationId || meta.registrationId,
+        appId: staticId.appId || appReg?.appId || meta.appId,
+        registrationId: staticId.registrationId || appReg?.registrationId || meta.registrationId,
         heartbeatId: hbId,
         deviceStatus: 'online',
         connectionStatus: this.getCanonicalConnectionState(),
@@ -1346,6 +1767,17 @@ export class M2ChildTrackingConnector {
         appVersion: meta.appVersion,
         networkAvailable: this.networkOnline,
         locationPermissionStatus: this.permissionManager.getSnapshot().status,
+        runtimeTelemetry: {
+          timezone: dynamic.timezone,
+          networkType: dynamic.networkType,
+          networkConnectivityStatus: dynamic.networkConnectivityStatus,
+          networkChangeCount: dynamic.networkChangeCount,
+          timezoneChangeCount: dynamic.timezoneChangeCount,
+          runtimeHealth: dynamic.runtimeHealth,
+          locationAvailability: dynamic.locationAvailability,
+          lastSuccessfulLocationUpdateAt: dynamic.lastSuccessfulLocationUpdateAt,
+          currentLocation: permittedLocation,
+        },
       });
 
       if (res.success && res.data) {
@@ -2089,13 +2521,27 @@ export class M2ChildTrackingConnector {
         this.trackingMode,
         this.networkOnline ? this.apiConnector.getConnectivity() : 'offline'
       );
+      this.refreshTimezoneAndNetworkMeta();
       const fix: LocationFix = {
         ...captured,
         deviceId: devReg?.deviceId,
         eventId: `evt_${captured.timestamp.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        locationSource: captured.locationSource || captured.providerSource,
+        country: captured.country ?? null,
+        region: captured.region ?? null,
+        city: captured.city ?? null,
+        timezone: captured.timezone ?? this.detectedTimezone,
+        networkType: captured.networkType ?? this.networkType,
       };
       this.currentLocation = fix;
       this.lastCapturedAt = fix.timestamp;
+      this.lastSuccessfulLocationUpdateAt = Date.now();
+      this.lastTelemetryUpdatedAt = Date.now();
+      this.lastGeoMeta = {
+        country: fix.country ?? this.lastGeoMeta.country,
+        region: fix.region ?? this.lastGeoMeta.region,
+        city: fix.city ?? this.lastGeoMeta.city,
+      };
       this.lastCaptureError = undefined;
 
       if (!this.networkOnline) {
@@ -2271,6 +2717,9 @@ export class M2ChildTrackingConnector {
       syncStatus: this.syncEngine.getStatus(),
       tokenValid: Boolean(this.authAdapter.getValidAccessToken(0)),
       tokenExpiresAt: tokenBundle?.expiresAt,
+      registrationLock: this.registrationLock ? { ...this.registrationLock } : null,
+      staticIdentity: this.getStaticRegistrationIdentity(),
+      dynamicTelemetry: this.getDynamicRuntimeTelemetry(),
       diagnosticLogs: [...this.diagnosticLogs],
     };
   }

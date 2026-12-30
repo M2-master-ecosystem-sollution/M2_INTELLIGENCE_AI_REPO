@@ -190,9 +190,9 @@ interface StoredAppUserWithPrefs extends StoredAppUser {
 
 function loadUsers(): StoredAppUser[] {
   ensureAuthDir();
-  if (!fs.existsSync(USERS_FILE)) {
+  const buildBootstrapAdmin = (): StoredAppUser => {
     const now = Date.now();
-    const bootstrapAdmin: StoredAppUser = {
+    return {
       id: 'usr_m2_bootstrap_admin',
       username: BOOTSTRAP_ADMIN_USERNAME,
       displayName: 'M2 Administrator',
@@ -206,10 +206,19 @@ function loadUsers(): StoredAppUser[] {
       updatedAt: now,
       lastLoginAt: null,
     };
+  };
+
+  if (!fs.existsSync(USERS_FILE)) {
+    const bootstrapAdmin = buildBootstrapAdmin();
     writeJsonAtomic(USERS_FILE, [bootstrapAdmin]);
     return [bootstrapAdmin];
   }
   const existing = readJsonArray<StoredAppUser>(USERS_FILE);
+  if (existing.length === 0) {
+    const bootstrapAdmin = buildBootstrapAdmin();
+    writeJsonAtomic(USERS_FILE, [bootstrapAdmin]);
+    return [bootstrapAdmin];
+  }
   let migrated = false;
   for (const u of existing) {
     if (u.mustChangePassword) {
@@ -830,11 +839,31 @@ export function createAuthRouter(): express.Router {
 
     const users = loadUsers();
     const normalizedId = identifier.toLowerCase();
-    const matched = users.find(
+    const compactId = normalizedId.replace(/[\s._-]+/g, '');
+
+    let matched = users.find(
       (u) =>
         u.username.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedId ||
         (u.email && u.email.trim().toLowerCase() === normalizedId)
     );
+
+    if (!matched) {
+      const displayMatches = users.filter(
+        (u) => u.displayName && u.displayName.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedId
+      );
+      if (displayMatches.length === 1) {
+        matched = displayMatches[0];
+      }
+    }
+
+    if (!matched && compactId.length >= 3) {
+      const compactMatches = users.filter(
+        (u) => u.username.toLowerCase().replace(/[\s._-]+/g, '') === compactId
+      );
+      if (compactMatches.length === 1) {
+        matched = compactMatches[0];
+      }
+    }
 
     // Always run bcrypt compare against a real hash to resist timing side-channels
     const hashToCheck = matched?.passwordHash || BOOTSTRAP_ADMIN_BCRYPT_DIGEST;
@@ -866,7 +895,7 @@ export function createAuthRouter(): express.Router {
       return res.status(401).json({
         success: false,
         code: 'INVALID_CREDENTIALS',
-        error: 'Invalid username or password. Make sure you signed up first or check your spelling.',
+        error: 'Invalid username or password. Check your spelling, or sign up if this account has not been created on this server yet.',
       });
     }
 

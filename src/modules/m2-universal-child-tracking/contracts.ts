@@ -183,6 +183,12 @@ export interface LocationFix {
   readonly sourceMode: TrackingMode;
   readonly connectivityStatus: ConnectivityStatus;
   readonly providerSource: string;
+  readonly locationSource?: string;
+  readonly country?: string | null;
+  readonly region?: string | null;
+  readonly city?: string | null;
+  readonly timezone?: string | null;
+  readonly networkType?: string | null;
 }
 
 export interface PermissionSnapshot {

@@ -205,6 +205,7 @@ export class ApiConnector {
     appVersion?: string;
     networkAvailable: boolean;
     locationPermissionStatus: string;
+    runtimeTelemetry?: Record<string, unknown>;
   }): Promise<
     ApiStructuredResponse<{
       success: boolean;
@@ -224,6 +225,38 @@ export class ApiConnector {
       requiresAuth: true,
       maxRetries: 1,
       timeoutMs: 4000,
+    });
+  }
+
+  public async recoverRegistration(payload: {
+    appId: string;
+    registrationId: string;
+    appSecret: string;
+    installationId?: string;
+    appVersion?: string;
+  }): Promise<
+    ApiStructuredResponse<{
+      success: boolean;
+      recovered: boolean;
+      appId: string;
+      registrationId: string;
+      appName: string;
+      appVersion?: string;
+      contractVersion: string;
+      installationId?: string;
+      registeredAt: number;
+      lastOnlineAt?: number;
+      status: string;
+      duplicateCreated: false;
+    }>
+  > {
+    return this.request({
+      method: 'POST',
+      path: '/apps/recover',
+      body: payload,
+      requiresAuth: false,
+      maxRetries: 1,
+      timeoutMs: 6000,
     });
   }
 

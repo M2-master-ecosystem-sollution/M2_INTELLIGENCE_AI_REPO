@@ -73,6 +73,19 @@ export class EnrollmentAdapter {
     return this.pairingRecord;
   }
 
+  public setRecoveredAppRegistration(record: AppRegistrationRecord, appSecret?: string): void {
+    this.appRecord = record;
+    this.storage.setItem(this.APP_KEY, JSON.stringify(record));
+    if (appSecret) {
+      this.auth.setAppSecret(appSecret);
+    }
+    this.logger.log(
+      'info',
+      'EnrollmentAdapter',
+      `Persisted registered Child App '${record.appId}' (${record.registrationId || record.appCredentialId}).`
+    );
+  }
+
   public async registerChildApp(params: {
     appId?: string;
     registrationId?: string;

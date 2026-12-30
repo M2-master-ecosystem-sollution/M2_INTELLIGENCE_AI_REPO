@@ -119,6 +119,77 @@ export interface DiagnosticEventEntry {
   readonly detail?: Record<string, unknown>;
 }
 
+export type ManifestRegenerationReason =
+  | 'new_installation'
+  | 'breaking_contract_migration'
+  | 'authorized_reregistration'
+  | 'location_change'
+  | 'city_change'
+  | 'state_change'
+  | 'country_change'
+  | 'ip_change'
+  | 'network_change'
+  | 'timezone_change'
+  | 'app_restart'
+  | 'app_version_update';
+
+export interface StaticRegistrationIdentity {
+  readonly appId: string;
+  readonly registrationId: string | null;
+  readonly installationId: string;
+  readonly packageId: string | null;
+  readonly appName: string;
+  readonly appVersion: string;
+  readonly organization: string;
+  readonly owner: string;
+  readonly contractVersion: string;
+  readonly registeredCapabilities: readonly string[];
+  readonly registeredAt: number | null;
+  readonly locked: boolean;
+}
+
+export interface RegistrationLockRecord {
+  readonly locked: boolean;
+  readonly appId: string;
+  readonly registrationId: string;
+  readonly installationId: string;
+  readonly packageId?: string | null;
+  readonly appName: string;
+  readonly appVersion: string;
+  readonly organization: string;
+  readonly owner: string;
+  readonly contractVersion: string;
+  readonly registeredCapabilities: readonly string[];
+  readonly manifestGenerationId?: string | null;
+  readonly schemaVersion?: string;
+  readonly registeredAt: number;
+  readonly lastVerifiedAt?: number;
+  readonly regenerationPolicy: 'identity_or_contract_migration_only';
+}
+
+export interface DynamicRuntimeTelemetry {
+  readonly latitude: number | null;
+  readonly longitude: number | null;
+  readonly accuracyMeters: number | null;
+  readonly locationTimestamp: number | null;
+  readonly locationSource: string | null;
+  readonly country: string | null;
+  readonly region: string | null;
+  readonly city: string | null;
+  readonly timezone: string | null;
+  readonly networkConnectivityStatus: 'online' | 'offline' | 'reconnected';
+  readonly networkType: string | null;
+  readonly networkChangeCount: number;
+  readonly timezoneChangeCount: number;
+  readonly lastSuccessfulLocationUpdateAt: number | null;
+  readonly lastHeartbeatAt: number | null;
+  readonly lastSeenAt: number | null;
+  readonly runtimeHealth: 'healthy' | 'degraded' | 'offline';
+  readonly applicationStatus: string;
+  readonly locationAvailability: LocationAvailabilityStatus;
+  readonly updatedAt: number;
+}
+
 export interface ChildAppMetadata {
   readonly appName: string;
   readonly appId: string;

@@ -19,6 +19,7 @@ export * from './contracts.js';
 export * from './manifest.js';
 export * from './endpointValidator.js';
 export * from './cryptoHelper.js';
+export * from './registrationManifest.js';
 export * from './M2ChildTrackingConnector.js';
 
 let defaultConnector: M2ChildTrackingConnector | null = null;

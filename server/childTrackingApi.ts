@@ -13,6 +13,17 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import {
+  DEFAULT_ORGANIZATION_NAME,
+  DEFAULT_OWNER_NAME,
+  DEFAULT_RELATIVE_API_PATH,
+  TRACKING_MANIFEST_SCHEMA_VERSION,
+  detectEmbeddedSecrets,
+  slugifyAppName,
+  validateTrackingRegistrationJson,
+  type M2TrackingRegistrationJson,
+  type TrackerExportHistoryRecord,
+} from '../src/modules/m2-child-tracking-connector/registrationManifest.js';
 
 export interface RegisteredChildApp {
   appId: string;
@@ -37,6 +48,36 @@ export interface RegisteredChildApp {
   deletedAt?: number;
   createdAt: number;
   metadata?: Record<string, string>;
+  registrationHistory?: Array<{
+    event: string;
+    timestamp: number;
+    appVersion?: string;
+    detail: string;
+  }>;
+  dynamicTelemetry?: {
+    currentLocation?: {
+      latitude: number;
+      longitude: number;
+      accuracyMeters: number | null;
+      timestamp: number;
+      locationSource: string | null;
+      country: string | null;
+      region: string | null;
+      city: string | null;
+    } | null;
+    country?: string | null;
+    region?: string | null;
+    city?: string | null;
+    timezone?: string | null;
+    networkType?: string | null;
+    networkConnectivityStatus?: string;
+    networkChangeCount?: number;
+    timezoneChangeCount?: number;
+    lastSuccessfulLocationUpdateAt?: number | null;
+    runtimeHealth?: string;
+    locationAvailability?: string;
+    updatedAt: number;
+  };
 }
 
 export interface EnrolledDevice {
@@ -101,6 +142,11 @@ export interface StoredLocationRecord {
   sourceMode: 'foreground' | 'background';
   connectivityStatus: 'online' | 'reconnected_batch';
   providerSource: string;
+  country?: string | null;
+  region?: string | null;
+  city?: string | null;
+  timezone?: string | null;
+  networkType?: string | null;
 }
 
 export interface TrackingAuditEntry {
@@ -127,6 +173,7 @@ interface TrackingStoreData {
   revokedRegistrationIds: Record<string, number>;
   locations: Record<string, StoredLocationRecord[]>; // keyed by `${tenantId}::${familyId}::${childId}`
   auditLog: TrackingAuditEntry[];
+  exportHistory: TrackerExportHistoryRecord[];
 }
 
 const TRACKING_DIR = path.resolve(process.cwd(), 'data/child_tracking');
@@ -189,6 +236,7 @@ function loadStore(): TrackingStoreData {
         revokedRegistrationIds: parsed.revokedRegistrationIds || {},
         locations: parsed.locations || {},
         auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
+        exportHistory: Array.isArray(parsed.exportHistory) ? parsed.exportHistory : [],
       };
     } catch {
       // fall through to fresh store
@@ -204,6 +252,7 @@ function loadStore(): TrackingStoreData {
     revokedRegistrationIds: {},
     locations: {},
     auditLog: [],
+    exportHistory: [],
   };
 }
 
@@ -545,47 +594,71 @@ export function createChildTrackingRouter(): express.Router {
       });
     }
 
+    const reuseExistingRegistration = Boolean(
+      existingApp &&
+      existingApp.status === 'active' &&
+      freshRegistration !== true &&
+      (!cleanInstallId || !existingApp.installationId || existingApp.installationId === cleanInstallId)
+    );
+
     const appCredentialId = `cred_${crypto.randomBytes(8).toString('hex')}`;
     const appSecret = `m2appsec_${crypto.randomBytes(20).toString('hex')}`;
-    const issuedRegistrationId = `reg_${crypto.randomBytes(8).toString('hex')}`;
+    const issuedRegistrationId = reuseExistingRegistration
+      ? existingApp.registrationId
+      : `reg_${crypto.randomBytes(8).toString('hex')}`;
     const now = Date.now();
     const resolvedCapabilities = Array.isArray(capabilities)
       ? capabilities.map((c) => String(c))
       : ['registration', 'authentication', 'heartbeat', 'location_telemetry', 'remote_lifecycle'];
 
+    const priorHistory = Array.isArray(existingApp?.registrationHistory)
+      ? existingApp.registrationHistory.slice(-49)
+      : [];
+    priorHistory.push({
+      event: reuseExistingRegistration ? 'REGISTRATION_REUSED' : freshRegistration ? 'FRESH_REGISTRATION' : 'INITIAL_REGISTRATION',
+      timestamp: now,
+      appVersion: appVersion ? String(appVersion).trim() : undefined,
+      detail: reuseExistingRegistration
+        ? `Reused existing registration '${issuedRegistrationId}' (no duplicate created).`
+        : `Issued registration '${issuedRegistrationId}'.`,
+    });
+
     const appRecord: RegisteredChildApp = {
       appId: resolvedAppId,
       registrationId: issuedRegistrationId,
       appName: cleanName,
-      appVersion: appVersion ? String(appVersion).trim() : undefined,
-      apiIdentifier: String(apiIdentifier || 'm2_father_tracking_api').trim(),
-      contractVersion: String(contractVersion || '4.0.0-M2FT').trim(),
+      appVersion: appVersion ? String(appVersion).trim() : existingApp?.appVersion,
+      apiIdentifier: String(apiIdentifier || existingApp?.apiIdentifier || 'm2_father_tracking_api').trim(),
+      contractVersion: String(contractVersion || existingApp?.contractVersion || '4.0.0-M2FT').trim(),
       capabilities: resolvedCapabilities,
-      environment: environment ? String(environment).trim() : undefined,
-      platform: platform ? String(platform).trim() : undefined,
-      installationId: cleanInstallId || undefined,
-      classification: String(classification || 'child_companion').trim(),
+      environment: environment ? String(environment).trim() : existingApp?.environment,
+      platform: platform ? String(platform).trim() : existingApp?.platform,
+      installationId: cleanInstallId || existingApp?.installationId || undefined,
+      classification: String(classification || existingApp?.classification || 'child_companion').trim(),
       appCredentialId,
       appSecretHash: sha256(appSecret),
       status: 'active',
-      connectionStatus: 'REGISTERED',
+      connectionStatus: existingApp?.connectionStatus || 'REGISTERED',
       createdAt: freshRegistration ? now : existingApp?.createdAt || now,
-      metadata: typeof metadata === 'object' && metadata ? metadata : undefined,
+      metadata: typeof metadata === 'object' && metadata ? metadata : existingApp?.metadata,
+      registrationHistory: priorHistory,
+      dynamicTelemetry: existingApp?.dynamicTelemetry,
     };
 
     store.apps[resolvedAppId] = appRecord;
     recordAudit(store, {
-      action: 'APP_REGISTERED',
+      action: reuseExistingRegistration ? 'APP_REGISTRATION_REUSED' : 'APP_REGISTERED',
       actorType: 'app',
       actorId: resolvedAppId,
       appId: resolvedAppId,
       outcome: 'success',
-      detail: `Registered child application '${cleanName}' (${issuedRegistrationId}, install=${cleanInstallId || 'auto'}).`,
+      detail: `${reuseExistingRegistration ? 'Reused' : 'Registered'} child application '${cleanName}' (${issuedRegistrationId}, install=${cleanInstallId || 'auto'}).`,
     });
     saveStore(store);
 
-    return res.status(201).json({
+    return res.status(reuseExistingRegistration ? 200 : 201).json({
       success: true,
+      reusedExisting: reuseExistingRegistration,
       appId: resolvedAppId,
       registrationId: issuedRegistrationId,
       appName: appRecord.appName,
@@ -602,6 +675,101 @@ export function createChildTrackingRouter(): express.Router {
       status: appRecord.status,
       registeredAt: appRecord.createdAt,
       createdAt: appRecord.createdAt,
+    });
+  });
+
+  // 2a. Secure Registration Recovery (Never creates a duplicate registration)
+  router.post('/apps/recover', (req, res) => {
+    const { appId, registrationId, appSecret, installationId, appVersion } = req.body || {};
+    const cleanAppId = String(appId || '').trim();
+    const cleanRegId = String(registrationId || '').trim();
+    const cleanSecret = String(appSecret || '').trim();
+    if (!cleanAppId || !cleanRegId || !cleanSecret) {
+      return res.status(400).json({
+        success: false,
+        code: 'VALIDATION_ERROR',
+        error: 'appId, registrationId, and appSecret are required to recover an existing registration.',
+      });
+    }
+
+    const store = loadStore();
+    if (store.revokedRegistrationIds[cleanRegId]) {
+      return res.status(403).json({
+        success: false,
+        code: 'REGISTRATION_REVOKED',
+        error: 'This registration ID was permanently revoked and cannot be recovered.',
+      });
+    }
+
+    const app = store.apps[cleanAppId];
+    if (!app || app.registrationId !== cleanRegId) {
+      return res.status(404).json({
+        success: false,
+        code: 'REGISTRATION_NOT_FOUND',
+        error: 'No matching registered Child App found for recovery.',
+      });
+    }
+    if (app.status === 'deleted' || app.status === 'revoked') {
+      return res.status(403).json({
+        success: false,
+        code: 'REGISTRATION_REVOKED',
+        error: 'Registration was revoked and cannot be recovered.',
+      });
+    }
+
+    const providedHashBuf = Buffer.from(sha256(cleanSecret), 'hex');
+    const storedHashBuf = Buffer.from(app.appSecretHash, 'hex');
+    if (
+      providedHashBuf.length !== storedHashBuf.length ||
+      !crypto.timingSafeEqual(providedHashBuf, storedHashBuf)
+    ) {
+      return res.status(401).json({
+        success: false,
+        code: 'INVALID_CREDENTIALS',
+        error: 'Recovery credentials do not match the registered Child App.',
+      });
+    }
+
+    const now = Date.now();
+    if (installationId && String(installationId).trim()) {
+      app.installationId = String(installationId).trim();
+    }
+    if (appVersion && String(appVersion).trim()) {
+      app.appVersion = String(appVersion).trim();
+    }
+    app.status = 'active';
+    app.registrationHistory = [
+      ...(Array.isArray(app.registrationHistory) ? app.registrationHistory.slice(-49) : []),
+      {
+        event: 'REGISTRATION_RECOVERED',
+        timestamp: now,
+        appVersion: app.appVersion,
+        detail: `Recovered original registration '${app.registrationId}' using valid Master-issued credentials.`,
+      },
+    ];
+    recordAudit(store, {
+      action: 'APP_REGISTRATION_RECOVERED',
+      actorType: 'app',
+      actorId: app.appId,
+      appId: app.appId,
+      outcome: 'success',
+      detail: `Recovered '${app.appId}' (${app.registrationId}) without creating a duplicate.`,
+    });
+    saveStore(store);
+
+    return res.json({
+      success: true,
+      recovered: true,
+      duplicateCreated: false,
+      appId: app.appId,
+      registrationId: app.registrationId,
+      appName: app.appName,
+      appVersion: app.appVersion,
+      contractVersion: app.contractVersion || '4.0.0-M2FT',
+      installationId: app.installationId,
+      registeredAt: app.createdAt,
+      lastOnlineAt: app.lastOnlineAt,
+      status: app.status,
     });
   });
 
@@ -1258,6 +1426,67 @@ export function createChildTrackingRouter(): express.Router {
     if (locationPermissionStatus) app.locationPermissionStatus = String(locationPermissionStatus);
     if (appVersion) app.appVersion = String(appVersion);
 
+    // Update ONLY dynamic runtime telemetry — never overwrite static registration identity
+    const incomingTelemetry = req.body?.runtimeTelemetry;
+    if (incomingTelemetry && typeof incomingTelemetry === 'object') {
+      const prevDyn = app.dynamicTelemetry;
+      const incomingLoc = incomingTelemetry.currentLocation;
+      const validIncomingLoc =
+        incomingLoc &&
+        typeof incomingLoc === 'object' &&
+        Number.isFinite(Number(incomingLoc.latitude)) &&
+        Number.isFinite(Number(incomingLoc.longitude)) &&
+        Number(incomingLoc.latitude) >= -90 &&
+        Number(incomingLoc.latitude) <= 90 &&
+        Number(incomingLoc.longitude) >= -180 &&
+        Number(incomingLoc.longitude) <= 180
+          ? {
+              latitude: Number(incomingLoc.latitude),
+              longitude: Number(incomingLoc.longitude),
+              accuracyMeters:
+                typeof incomingLoc.accuracyMeters === 'number' && Number.isFinite(incomingLoc.accuracyMeters)
+                  ? Math.max(0, incomingLoc.accuracyMeters)
+                  : null,
+              timestamp: Number(incomingLoc.timestamp) || now,
+              locationSource: incomingLoc.locationSource ? String(incomingLoc.locationSource) : null,
+              country: incomingLoc.country ? String(incomingLoc.country) : null,
+              region: incomingLoc.region ? String(incomingLoc.region) : null,
+              city: incomingLoc.city ? String(incomingLoc.city) : null,
+            }
+          : prevDyn?.currentLocation ?? null;
+
+      app.dynamicTelemetry = {
+        currentLocation: validIncomingLoc,
+        country: validIncomingLoc?.country ?? prevDyn?.country ?? null,
+        region: validIncomingLoc?.region ?? prevDyn?.region ?? null,
+        city: validIncomingLoc?.city ?? prevDyn?.city ?? null,
+        timezone: incomingTelemetry.timezone ? String(incomingTelemetry.timezone) : prevDyn?.timezone ?? null,
+        networkType: incomingTelemetry.networkType ? String(incomingTelemetry.networkType) : prevDyn?.networkType ?? null,
+        networkConnectivityStatus: incomingTelemetry.networkConnectivityStatus
+          ? String(incomingTelemetry.networkConnectivityStatus)
+          : networkAvailable === false
+          ? 'offline'
+          : 'online',
+        networkChangeCount:
+          typeof incomingTelemetry.networkChangeCount === 'number'
+            ? incomingTelemetry.networkChangeCount
+            : prevDyn?.networkChangeCount ?? 0,
+        timezoneChangeCount:
+          typeof incomingTelemetry.timezoneChangeCount === 'number'
+            ? incomingTelemetry.timezoneChangeCount
+            : prevDyn?.timezoneChangeCount ?? 0,
+        lastSuccessfulLocationUpdateAt:
+          typeof incomingTelemetry.lastSuccessfulLocationUpdateAt === 'number'
+            ? incomingTelemetry.lastSuccessfulLocationUpdateAt
+            : prevDyn?.lastSuccessfulLocationUpdateAt ?? null,
+        runtimeHealth: incomingTelemetry.runtimeHealth ? String(incomingTelemetry.runtimeHealth) : 'healthy',
+        locationAvailability: incomingTelemetry.locationAvailability
+          ? String(incomingTelemetry.locationAvailability)
+          : prevDyn?.locationAvailability,
+        updatedAt: now,
+      };
+    }
+
     if (store.devices[claims.deviceId]) {
       store.devices[claims.deviceId].lastSeenAt = now;
     }
@@ -1765,6 +1994,11 @@ export function createChildTrackingRouter(): express.Router {
         sourceMode: mode,
         connectivityStatus: item.connectivityStatus === 'reconnected_batch' ? 'reconnected_batch' : 'online',
         providerSource: String(item.providerSource || 'geolocation_api'),
+        country: typeof item.country === 'string' && item.country.trim() ? item.country.trim() : null,
+        region: typeof item.region === 'string' && item.region.trim() ? item.region.trim() : null,
+        city: typeof item.city === 'string' && item.city.trim() ? item.city.trim() : null,
+        timezone: typeof item.timezone === 'string' && item.timezone.trim() ? item.timezone.trim() : null,
+        networkType: typeof item.networkType === 'string' && item.networkType.trim() ? item.networkType.trim() : null,
       };
       accepted.push(rec);
     }
@@ -1776,6 +2010,37 @@ export function createChildTrackingRouter(): express.Router {
 
     if (store.devices[claims.deviceId]) {
       store.devices[claims.deviceId].lastSeenAt = now;
+    }
+
+    // Update existing registered app's dynamic telemetry (never modifies static registration identity or creates a new app record)
+    const registeredApp = store.apps[claims.appId];
+    const latestFix = accepted.length > 0 ? accepted[accepted.length - 1] : null;
+    if (registeredApp && latestFix) {
+      registeredApp.lastOnlineAt = now;
+      registeredApp.lastSyncAt = now;
+      registeredApp.dynamicTelemetry = {
+        ...registeredApp.dynamicTelemetry,
+        currentLocation: {
+          latitude: latestFix.latitude,
+          longitude: latestFix.longitude,
+          accuracyMeters: latestFix.accuracyMeters,
+          timestamp: latestFix.timestamp,
+          locationSource: latestFix.providerSource,
+          country: latestFix.country ?? null,
+          region: latestFix.region ?? null,
+          city: latestFix.city ?? null,
+        },
+        country: latestFix.country ?? registeredApp.dynamicTelemetry?.country ?? null,
+        region: latestFix.region ?? registeredApp.dynamicTelemetry?.region ?? null,
+        city: latestFix.city ?? registeredApp.dynamicTelemetry?.city ?? null,
+        timezone: latestFix.timezone ?? registeredApp.dynamicTelemetry?.timezone ?? null,
+        networkType: latestFix.networkType ?? registeredApp.dynamicTelemetry?.networkType ?? null,
+        networkConnectivityStatus: latestFix.connectivityStatus === 'reconnected_batch' ? 'reconnected' : 'online',
+        lastSuccessfulLocationUpdateAt: now,
+        locationAvailability: 'LIVE',
+        runtimeHealth: 'healthy',
+        updatedAt: now,
+      };
     }
 
     recordAudit(store, {
@@ -1962,6 +2227,522 @@ export function createChildTrackingRouter(): express.Router {
     return res.json({
       success: true,
       entries: scopedEntries,
+    });
+  });
+
+  // 11. Automatic Application Discovery (reads only safe non-secret workspace metadata)
+  router.get('/discovery', (_req, res) => {
+    const rootDir = process.cwd();
+    const sources: string[] = [];
+    const safeReadJson = (relPath: string): Record<string, unknown> | null => {
+      try {
+        const resolved = path.resolve(rootDir, relPath);
+        if (!resolved.startsWith(rootDir + path.sep) || !fs.existsSync(resolved)) return null;
+        const parsed = JSON.parse(fs.readFileSync(resolved, 'utf-8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          sources.push(relPath);
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        // ignore unreadable metadata files
+      }
+      return null;
+    };
+
+    const pkg = safeReadJson('package.json');
+    const meta = safeReadJson('metadata.json');
+    const cap = safeReadJson('capacitor.config.json');
+
+    let pwaEnabled = false;
+    let pwaDescription: string | null = null;
+    try {
+      const viteCfgPath = path.resolve(rootDir, 'vite.config.ts');
+      if (viteCfgPath.startsWith(rootDir + path.sep) && fs.existsSync(viteCfgPath)) {
+        const viteSrc = fs.readFileSync(viteCfgPath, 'utf-8');
+        if (viteSrc.includes('VitePWA')) {
+          pwaEnabled = true;
+          sources.push('vite.config.ts');
+        }
+        const descMatch = viteSrc.match(/description:\s*\n?\s*['"]([^'"]+)['"]/);
+        if (descMatch?.[1]) {
+          pwaDescription = descMatch[1].trim();
+        }
+      }
+    } catch {
+      // ignore vite config read issues
+    }
+
+    const hasFirebaseConfigFile = fs.existsSync(path.resolve(rootDir, 'firebase-applet-config.json'));
+    const hasServerEntry = fs.existsSync(path.resolve(rootDir, 'server.ts'));
+    const deps = {
+      ...((pkg?.dependencies as Record<string, unknown>) || {}),
+      ...((pkg?.devDependencies as Record<string, unknown>) || {}),
+    };
+    const frameworkParts: string[] = [];
+    if ('react' in deps) frameworkParts.push('React');
+    if ('vite' in deps) frameworkParts.push('Vite');
+    if ('express' in deps || hasServerEntry) frameworkParts.push('Express');
+    if ('typescript' in deps) frameworkParts.push('TypeScript');
+
+    const databaseParts: string[] = [];
+    if (hasFirebaseConfigFile || 'firebase' in deps) databaseParts.push('Firebase Firestore');
+    if (fs.existsSync(path.resolve(rootDir, 'data/child_tracking'))) {
+      databaseParts.push('Server JSON Store');
+    }
+
+    const supportedPlatforms: string[] = ['web'];
+    if (pwaEnabled) supportedPlatforms.push('pwa');
+    if (cap) {
+      supportedPlatforms.push('android', 'ios');
+    }
+    if (hasServerEntry) supportedPlatforms.push('backend', 'full_stack');
+
+    const metaDesc = typeof meta?.description === 'string' ? meta.description.trim() : '';
+    const resolvedDescription =
+      pwaDescription ||
+      (metaDesc && !/^imported from github$/i.test(metaDesc) ? metaDesc : null);
+
+    const appName =
+      (typeof meta?.name === 'string' && meta.name.trim()) ||
+      (typeof cap?.appName === 'string' && cap.appName.trim()) ||
+      (typeof pkg?.name === 'string' && pkg.name.trim()) ||
+      null;
+
+    const packageId =
+      (typeof cap?.appId === 'string' && cap.appId.trim()) || null;
+
+    const appVersion =
+      (typeof pkg?.version === 'string' && pkg.version.trim()) || null;
+
+    const store = loadStore();
+    const environment = process.env.NODE_ENV === 'production' ? 'production' : 'development';
+    const buildNumber =
+      process.env.APP_BUILD_NUMBER ||
+      process.env.BUILD_NUMBER ||
+      process.env.K_REVISION ||
+      (process.env.COMMIT_SHA ? process.env.COMMIT_SHA.slice(0, 12) : null) ||
+      null;
+    const hostingProvider =
+      process.env.K_SERVICE || process.env.K_REVISION ? 'Google Cloud Run' : null;
+    const technologyStack = [...frameworkParts];
+    if ('tailwindcss' in deps || '@tailwindcss/vite' in deps) technologyStack.push('Tailwind CSS');
+    if (hasFirebaseConfigFile || 'firebase' in deps) technologyStack.push('Firebase');
+    if (pwaEnabled) technologyStack.push('PWA');
+    if (cap) technologyStack.push('Capacitor');
+    const backendFramework = hasServerEntry || 'express' in deps ? 'Express' : null;
+    const appSlug = appName ? slugifyAppName(appName, 'CHILD-APP').toLowerCase() : null;
+
+    return res.json({
+      success: true,
+      schemaVersion: TRACKING_MANIFEST_SCHEMA_VERSION,
+      discovery: {
+        appName,
+        appSlug,
+        appDescription: resolvedDescription,
+        packageId,
+        appVersion,
+        buildNumber,
+        platform: hasServerEntry ? 'full_stack' : pwaEnabled ? 'pwa' : 'web',
+        category: 'ai_companion',
+        environment,
+        owner: DEFAULT_OWNER_NAME,
+        organization: DEFAULT_ORGANIZATION_NAME,
+        contactEmail: null,
+        // Kept null until configured/verified in M2 Master after deployment
+        productUrl: null,
+        productionUrl: null,
+        developmentUrl: null,
+        deploymentUrl: null,
+        backendApiBaseUrl: null,
+        relativeApiPath: DEFAULT_RELATIVE_API_PATH,
+        apiVersion: '4.0.0-M2FT',
+        apiDocumentationUrl: null,
+        hostingProvider,
+        databaseType: databaseParts.length > 0 ? databaseParts.join(' + ') : null,
+        framework: frameworkParts.length > 0 ? frameworkParts.join(' + ') : null,
+        backendFramework,
+        technologyStack,
+        pwaEnabled,
+        mobileCapacitorConfigured: Boolean(cap),
+        supportedPlatforms,
+        discoverySources: sources,
+      },
+      masterStats: {
+        registeredApps: Object.values(store.apps).filter((a) => a.status === 'active').length,
+        exportHistoryCount: store.exportHistory.length,
+      },
+    });
+  });
+
+  // 12. Validate Tracking Registration Manifest (M2 Master Schema Check)
+  router.post('/manifest/validate', (req, res) => {
+    const manifestInput = req.body?.manifest ?? req.body;
+    const validation = validateTrackingRegistrationJson(manifestInput);
+    return res.json({
+      success: validation.valid,
+      validation,
+    });
+  });
+
+  // 13. M2 Master App Registration Console — JSON File Import Endpoint
+  router.post('/apps/import-manifest', (req, res) => {
+    const manifestInput = req.body?.manifest ?? req.body;
+    const validation = validateTrackingRegistrationJson(manifestInput);
+
+    if (validation.secretLeaks.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'SECRET_EMBEDDED_IN_MANIFEST',
+        error: 'Import rejected: registration JSON must never contain passwords, API keys, private keys, or live tokens.',
+        validation,
+      });
+    }
+
+    if (!validation.valid) {
+      return res.status(400).json({
+        success: false,
+        code: 'MANIFEST_VALIDATION_FAILED',
+        error: 'Tracking registration JSON failed M2 Master schema validation.',
+        validation,
+      });
+    }
+
+    const manifest = manifestInput as M2TrackingRegistrationJson;
+    const cleanName = String(manifest.applicationIdentity.appName || '').trim();
+    const cleanPackageId = String(manifest.packageInformation.packageId || '').trim();
+    const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24) || 'child_app';
+    const existingAppId = manifest.applicationIdentity.appId?.trim();
+    const incomingInstallationId =
+      manifest.installationInformation?.installationId ||
+      manifest.applicationIdentity.installationId ||
+      '';
+
+    const store = loadStore();
+
+    // Duplicate detection by packageId + installationId (or packageId + appName when installationId matches or missing)
+    const duplicateEntry = !existingAppId
+      ? Object.values(store.apps).find((a) => {
+          if (a.status === 'deleted' || a.status === 'revoked') return false;
+          const samePackage = (a.metadata?.packageId || '') === cleanPackageId;
+          if (!samePackage) return false;
+          if (incomingInstallationId && a.installationId) {
+            return a.installationId === incomingInstallationId;
+          }
+          return a.appName.toLowerCase() === cleanName.toLowerCase() && !a.installationId && !incomingInstallationId;
+        })
+      : undefined;
+
+    if (duplicateEntry && req.body?.rejectDuplicates === true) {
+      return res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_REGISTRATION_DETECTED',
+        error: `An active registration already exists for '${cleanName}' (${cleanPackageId}).`,
+        existingAppId: duplicateEntry.appId,
+        existingRegistrationId: duplicateEntry.registrationId,
+      });
+    }
+
+    const resolvedAppId =
+      existingAppId ||
+      duplicateEntry?.appId ||
+      `m2app_${slug}_${crypto.randomBytes(3).toString('hex')}`;
+    const existingApp = store.apps[resolvedAppId];
+    const duplicateDetected = Boolean(duplicateEntry);
+    const duplicateAction = duplicateDetected
+      ? 'updated_existing'
+      : existingApp
+      ? 'updated_existing'
+      : 'created_new';
+    if (existingApp && (existingApp.status === 'deleted' || existingApp.status === 'revoked')) {
+      return res.status(403).json({
+        success: false,
+        code: 'REGISTRATION_REVOKED',
+        error: `App ID '${resolvedAppId}' was permanently revoked. Remove the old appId or request a fresh registration.`,
+      });
+    }
+
+    const appCredentialId = `cred_${crypto.randomBytes(8).toString('hex')}`;
+    const appSecret = `m2appsec_${crypto.randomBytes(20).toString('hex')}`;
+    const issuedRegistrationId = existingApp?.registrationId || `reg_${crypto.randomBytes(8).toString('hex')}`;
+    const now = Date.now();
+
+    const orgName =
+      manifest.organizationInformation?.organizationName ||
+      manifest.ownerInformation.organization ||
+      DEFAULT_ORGANIZATION_NAME;
+    const ownerName =
+      manifest.ownerInformation.owner ||
+      manifest.organizationInformation?.owner ||
+      DEFAULT_OWNER_NAME;
+    const contactEmail =
+      manifest.ownerInformation.contactEmail ??
+      manifest.organizationInformation?.contactEmail ??
+      '';
+    const productUrl =
+      manifest.productInformation?.productUrl ??
+      '';
+    const productionUrl =
+      manifest.deploymentInformation.productionUrl ??
+      manifest.productInformation?.productionUrl ??
+      '';
+    const satLat =
+      manifest.satelliteConfiguration.satelliteLatitude ??
+      manifest.satelliteConfiguration.gpsLatitude;
+    const satLng =
+      manifest.satelliteConfiguration.satelliteLongitude ??
+      manifest.satelliteConfiguration.gpsLongitude;
+    const apiBaseUrl =
+      manifest.apiIntegrationRequirements.apiBaseUrl ??
+      manifest.deploymentInformation.backendApiBaseUrl ??
+      '';
+
+    const safeMetadata: Record<string, string> = {
+      schemaVersion: manifest.schemaVersion,
+      packageId: cleanPackageId,
+      appSlug: manifest.applicationIdentity.appSlug || '',
+      buildNumber: manifest.applicationIdentity.buildNumber || manifest.packageInformation.buildNumber || '',
+      framework: manifest.packageInformation.framework || '',
+      backendFramework: manifest.packageInformation.backendFramework || '',
+      databaseType: manifest.packageInformation.databaseType || '',
+      owner: ownerName,
+      organization: orgName,
+      contactEmail: contactEmail || '',
+      productUrl: productUrl || '',
+      productionUrl: productionUrl || '',
+      hostingProvider: manifest.deploymentInformation.hostingProvider || '',
+      communicationProtocol: manifest.globalCommunication.protocol,
+      heartbeatIntervalSeconds: String(manifest.heartbeatConfiguration.intervalSeconds),
+      satelliteLatitude: typeof satLat === 'number' && Number.isFinite(satLat) ? String(satLat) : '',
+      satelliteLongitude: typeof satLng === 'number' && Number.isFinite(satLng) ? String(satLng) : '',
+      locationAccuracyMeters:
+        typeof manifest.satelliteConfiguration.locationAccuracyMeters === 'number' &&
+        Number.isFinite(manifest.satelliteConfiguration.locationAccuracyMeters)
+          ? String(manifest.satelliteConfiguration.locationAccuracyMeters)
+          : '',
+      locationSource: manifest.satelliteConfiguration.locationSource || '',
+      coordinateAcquiredAt: manifest.satelliteConfiguration.coordinateAcquiredAt || '',
+      locationCapabilityStatus: manifest.satelliteConfiguration.locationCapabilityStatus || '',
+      satelliteConfigurationStatus: manifest.satelliteConfiguration.satelliteConfigurationStatus || '',
+      apiBaseUrl: apiBaseUrl || '',
+      relativeApiPath: manifest.apiIntegrationRequirements.relativeApiPath || manifest.deploymentInformation.relativeApiPath || DEFAULT_RELATIVE_API_PATH,
+      apiVersion: manifest.apiIntegrationRequirements.apiVersion || '',
+      apiProtocol: manifest.apiIntegrationRequirements.apiProtocol || '',
+      apiIntegrationStatus: manifest.apiIntegrationRequirements.apiIntegrationStatus || '',
+      apiAuthenticationMethod: manifest.apiIntegrationRequirements.apiAuthenticationMethod || '',
+      apiDocumentationUrl: manifest.apiIntegrationRequirements.apiDocumentationUrl || '',
+      localConnectorInstanceId: manifest.installationInformation?.localConnectorInstanceId || '',
+      manifestGenerationId: manifest.installationInformation?.manifestGenerationId || manifest.metadata.manifestGenerationId || '',
+      exportId: manifest.installationInformation?.exportId || manifest.metadata.exportId || '',
+    };
+
+    const appRecord: RegisteredChildApp = {
+      appId: resolvedAppId,
+      registrationId: issuedRegistrationId,
+      appName: cleanName,
+      appVersion: manifest.packageInformation.appVersion || undefined,
+      apiIdentifier: 'm2_father_tracking_api',
+      contractVersion: manifest.contractVersion || '4.0.0-M2FT',
+      capabilities: Array.isArray(manifest.applicationCapabilities) ? manifest.applicationCapabilities : [],
+      environment: manifest.environmentConfiguration.environment || undefined,
+      platform: manifest.platformInformation.platform || undefined,
+      installationId: incomingInstallationId || undefined,
+      classification: manifest.applicationIdentity.category || manifest.applicationIdentity.classification || 'child_companion',
+      appCredentialId,
+      appSecretHash: sha256(appSecret),
+      status: 'active',
+      connectionStatus: existingApp?.connectionStatus || 'REGISTERED',
+      createdAt: existingApp?.createdAt || now,
+      metadata: safeMetadata,
+      registrationHistory: [
+        ...(Array.isArray(existingApp?.registrationHistory) ? existingApp.registrationHistory.slice(-49) : []),
+        {
+          event: duplicateDetected ? 'MANIFEST_UPDATED_EXISTING' : 'INITIAL_MANIFEST_REGISTERED',
+          timestamp: now,
+          appVersion: manifest.packageInformation.appVersion || undefined,
+          detail: duplicateDetected
+            ? `Updated existing registered record '${resolvedAppId}' (${issuedRegistrationId}); no duplicate created.`
+            : `Initial manifest registered as '${resolvedAppId}' (${issuedRegistrationId}).`,
+        },
+      ],
+      dynamicTelemetry: existingApp?.dynamicTelemetry,
+    };
+
+    store.apps[resolvedAppId] = appRecord;
+    recordAudit(store, {
+      action: 'MANIFEST_IMPORTED_AND_REGISTERED',
+      actorType: 'app',
+      actorId: resolvedAppId,
+      appId: resolvedAppId,
+      outcome: 'success',
+      detail: `Imported manifest ${manifest.schemaVersion} for '${cleanName}' (${cleanPackageId}, ${duplicateAction}). Issued ${issuedRegistrationId}.`,
+    });
+    saveStore(store);
+
+    return res.status(duplicateDetected ? 200 : 201).json({
+      success: true,
+      appId: resolvedAppId,
+      registrationId: issuedRegistrationId,
+      appCredentialId,
+      // Returned once over authenticated response for secure Child App vault provisioning
+      appSecret,
+      status: appRecord.status,
+      contractVersion: appRecord.contractVersion,
+      schemaVersion: manifest.schemaVersion,
+      duplicateDetected,
+      duplicateAction,
+      pairingInstructions:
+        'Store the issued appId and one-time credentials securely in the Child App, then complete authenticated handshake and start heartbeat monitoring.',
+      validation,
+    });
+  });
+
+  // 14. Authenticated Credential Rotation
+  router.post('/apps/rotate-credentials', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const headerTrackingToken = typeof req.headers['x-tracking-token'] === 'string'
+      ? req.headers['x-tracking-token'].trim()
+      : '';
+    const bearer = headerTrackingToken || (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
+    const { appId, appSecret } = req.body || {};
+
+    const store = loadStore();
+    let targetApp: RegisteredChildApp | undefined;
+
+    if (bearer) {
+      const verified = verifyAccessToken(bearer, store);
+      if (verified.valid && verified.claims) {
+        targetApp = store.apps[verified.claims.appId];
+      }
+    }
+
+    if (!targetApp && appId && appSecret) {
+      const candidate = store.apps[String(appId)];
+      if (candidate && sha256(String(appSecret)) === candidate.appSecretHash) {
+        targetApp = candidate;
+      }
+    }
+
+    if (!targetApp) {
+      return res.status(401).json({
+        success: false,
+        code: 'UNAUTHORIZED',
+        error: 'Valid Bearer token or current appSecret required to rotate credentials.',
+      });
+    }
+
+    if (targetApp.status === 'deleted' || targetApp.status === 'revoked') {
+      return res.status(403).json({
+        success: false,
+        code: 'REGISTRATION_REVOKED',
+        error: 'Cannot rotate credentials for a revoked registration.',
+      });
+    }
+
+    const newCredentialId = `cred_${crypto.randomBytes(8).toString('hex')}`;
+    const newSecret = `m2appsec_${crypto.randomBytes(20).toString('hex')}`;
+    targetApp.appCredentialId = newCredentialId;
+    targetApp.appSecretHash = sha256(newSecret);
+
+    // Revoke previously issued refresh tokens so old sessions must re-authenticate
+    for (const rt of Object.values(store.refreshTokens)) {
+      if (rt.appId === targetApp.appId) {
+        rt.revoked = true;
+      }
+    }
+
+    recordAudit(store, {
+      action: 'APP_CREDENTIALS_ROTATED',
+      actorType: 'app',
+      actorId: targetApp.appId,
+      appId: targetApp.appId,
+      outcome: 'success',
+      detail: `Rotated per-app credentials to '${newCredentialId}' and revoked prior refresh tokens.`,
+    });
+    saveStore(store);
+
+    return res.json({
+      success: true,
+      appId: targetApp.appId,
+      registrationId: targetApp.registrationId,
+      appCredentialId: newCredentialId,
+      appSecret: newSecret,
+      rotatedAt: Date.now(),
+    });
+  });
+
+  // 15. Persistent Export History (Metadata + Secret-Free JSON Manifests)
+  router.get('/exports', (_req, res) => {
+    const store = loadStore();
+    return res.json({
+      success: true,
+      exports: store.exportHistory.slice(0, 25),
+    });
+  });
+
+  router.post('/exports', (req, res) => {
+    const record = req.body?.record as Partial<TrackerExportHistoryRecord> | undefined;
+    if (!record || !record.fileName || !record.jsonContent || !record.schemaVersion) {
+      return res.status(400).json({
+        success: false,
+        code: 'VALIDATION_ERROR',
+        error: 'fileName, schemaVersion, and jsonContent are required to record export history.',
+      });
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(String(record.jsonContent));
+    } catch {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_JSON',
+        error: 'Export jsonContent must be valid JSON.',
+      });
+    }
+
+    const leaks = detectEmbeddedSecrets(parsedJson);
+    if (leaks.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'SECRET_EMBEDDED_IN_EXPORT',
+        error: `Rejected export record containing sensitive data: ${leaks[0]}`,
+      });
+    }
+
+    const safeRecord: TrackerExportHistoryRecord = {
+      id: String(record.id || `exp_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`),
+      fileName: String(record.fileName).replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 100),
+      schemaVersion: String(record.schemaVersion).slice(0, 40),
+      connectorVersion: String(record.connectorVersion || '1.1.0').slice(0, 40),
+      appName: String(record.appName || 'Child App').slice(0, 80),
+      appVersion: String(record.appVersion || '0.0.0').slice(0, 40),
+      exportedAt: Number(record.exportedAt) || Date.now(),
+      exportedAtIso: String(record.exportedAtIso || new Date().toISOString()),
+      readiness:
+        record.readiness === 'READY' || record.readiness === 'READY_WITH_WARNINGS' || record.readiness === 'BLOCKED'
+          ? record.readiness
+          : 'READY_WITH_WARNINGS',
+      totalFields: Math.max(0, Number(record.totalFields) || 0),
+      validFields: Math.max(0, Number(record.validFields) || 0),
+      missingCount: Math.max(0, Number(record.missingCount) || 0),
+      invalidCount: Math.max(0, Number(record.invalidCount) || 0),
+      jsonContent: JSON.stringify(parsedJson, null, 2),
+    };
+
+    const store = loadStore();
+    store.exportHistory = [safeRecord, ...store.exportHistory.filter((e) => e.id !== safeRecord.id)].slice(0, 25);
+    recordAudit(store, {
+      action: 'TRACKING_JSON_EXPORTED',
+      actorType: 'app',
+      actorId: safeRecord.appName,
+      outcome: 'success',
+      detail: `Saved tracking registration manifest export '${safeRecord.fileName}' (${safeRecord.schemaVersion}, ${safeRecord.readiness}).`,
+    });
+    saveStore(store);
+
+    return res.status(201).json({
+      success: true,
+      record: safeRecord,
     });
   });
 

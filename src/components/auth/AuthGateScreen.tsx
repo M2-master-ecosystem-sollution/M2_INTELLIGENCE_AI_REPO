@@ -196,8 +196,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 
     setIsSubmitting(true);
     try {
-      const shouldSave = rememberMe;
-      authClient.setLocalKeepSavingPreference(shouldSave);
+      const shouldSave = rememberMe ? true : authClient.getKeepSavingLoginInfo();
       const result = await authClient.login(cleanUser, password, rememberMe, shouldSave);
       if (!result.success) {
         setErrorMsg(result.error || 'Invalid username or password.');
@@ -438,7 +437,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   transition={{ duration: 0.22 }}
                   className="space-y-4"
                 >
-                  <form onSubmit={handleLoginSubmit} autoComplete="off" className="space-y-4">
+                  <form onSubmit={handleLoginSubmit} autoComplete="on" className="space-y-4">
                     <div ref={credentialGroupRef} className="relative space-y-3">
                       <div className="relative">
                         <User className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -478,7 +477,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                           id="auth-login-password"
                           name="password"
                           type={showLoginPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
+                          autoComplete="current-password"
                           value={password}
                           onFocus={handleOpenCredentialClipboard}
                           onClick={handleOpenCredentialClipboard}
