@@ -50,6 +50,7 @@ export interface AuthClientState {
 
 export interface AuthActionResult {
   success: boolean;
+  code?: string;
   mustChangePassword?: boolean;
   error?: string;
   message?: string;
@@ -235,6 +236,7 @@ export class AuthClient {
       const isAuthEndpoint =
         urlStr.includes('/api/auth/login') ||
         urlStr.includes('/api/auth/signup') ||
+        urlStr.includes('/api/auth/firebase-session') ||
         urlStr.includes('/api/auth/session') ||
         urlStr.includes('/api/auth/logout') ||
         urlStr.includes('/api/auth/saved-logins');
@@ -439,6 +441,7 @@ export class AuthClient {
       if (!res.ok || !data?.success || !data?.user) {
         return {
           success: false,
+          code: typeof data?.code === 'string' ? data.code : undefined,
           error: data?.error || 'Invalid username or password.',
           remainingLockSeconds: typeof data?.remainingLockSeconds === 'number' ? data.remainingLockSeconds : undefined,
         };
@@ -541,6 +544,7 @@ export class AuthClient {
       if (!res.ok || !data?.success || !data?.user) {
         return {
           success: false,
+          code: typeof data?.code === 'string' ? data.code : undefined,
           error: data?.error || 'Registration could not be completed.',
         };
       }
@@ -564,6 +568,71 @@ export class AuthClient {
       return {
         success: false,
         error: err instanceof Error ? err.message : 'Unable to reach registration service.',
+      };
+    }
+  }
+
+  public async loginWithGoogle(
+    rememberMe = true,
+    saveLoginInfo: boolean = this.state.keepSavingLoginInfo
+  ): Promise<AuthActionResult> {
+    this.persistLocalKeepSavingPreference(saveLoginInfo);
+    try {
+      const { signInWithGooglePopup } = await import('../../lib/firebase.js');
+      const cred = await signInWithGooglePopup();
+      const idToken = await cred.user.getIdToken();
+      const res = await this.authFetch('/api/auth/firebase-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idToken,
+          rememberMe,
+          saveLoginInfo,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !data?.user) {
+        return {
+          success: false,
+          code: typeof data?.code === 'string' ? data.code : undefined,
+          error: data?.error || 'Google sign-in could not be completed.',
+        };
+      }
+
+      const savedLogins = Array.isArray(data.savedLogins)
+        ? (data.savedLogins as SavedLoginProfile[])
+        : this.state.savedLogins;
+      const keepSaving =
+        typeof data.keepSavingLoginInfo === 'boolean' ? data.keepSavingLoginInfo : saveLoginInfo;
+
+      this.applyAuthenticatedSession(
+        data.user as AuthUserView,
+        typeof data.token === 'string' ? data.token : null,
+        Boolean(data.rememberMe),
+        typeof data.expiresAt === 'number' ? data.expiresAt : null,
+        savedLogins,
+        keepSaving
+      );
+      return { success: true };
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : undefined;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return { success: false, code, error: 'Google sign-in was cancelled.' };
+      }
+      if (code === 'auth/popup-blocked') {
+        return {
+          success: false,
+          code,
+          error: 'Browser blocked the Google sign-in popup. Please allow popups and try again.',
+        };
+      }
+      return {
+        success: false,
+        code,
+        error: err instanceof Error ? err.message : 'Unable to complete Google sign-in.',
       };
     }
   }
@@ -790,6 +859,12 @@ export class AuthClient {
       });
     } catch {
       // Proceed cleanly with local state lock
+    }
+    try {
+      const { signOutFirebase } = await import('../../lib/firebase.js');
+      await signOutFirebase().catch(() => {});
+    } catch {
+      // Ignore if Firebase auth is not initialized
     }
     this.clearAuthenticatedSession(false);
     await this.refreshSavedLogins();

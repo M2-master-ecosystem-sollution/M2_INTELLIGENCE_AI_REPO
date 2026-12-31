@@ -11,6 +11,7 @@
  */
 
 import { AccountManager, type UserProfile } from '../auth/AccountManager.js';
+import { AuthClient } from '../auth/AuthClient.js';
 import { ConversationStore, DEV_ENVIRONMENT_CONV_ID } from '../chat/ConversationStore.js';
 import { CmdActionStatusStore } from '../chat/CmdActionStatusStore.js';
 
@@ -101,14 +102,27 @@ export class CloudSyncManager {
         this.setSyncState('offline');
       });
 
-      // 4. Periodic heartbeat sync (every 30 seconds while window is active)
+      // 4. Periodic heartbeat sync (every 15 seconds while window is active and online)
       this.periodicInterval = setInterval(() => {
-        if (this.activeEmail && typeof document !== 'undefined' && !document.hidden) {
-          this.checkCloudStatusAndMerge();
+        if (
+          this.activeEmail &&
+          typeof document !== 'undefined' &&
+          !document.hidden &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          void this.checkCloudStatusAndMerge();
         }
-      }, 30000);
+      }, 15000);
 
-      // 5. Ensure pending deletions / pins / messages flush if the tab closes or refreshes immediately
+      // 5. Same-device multi-tab instant synchronization via storage event
+      window.addEventListener('storage', (event) => {
+        if (!this.activeEmail || !event.key) return;
+        if (event.key.startsWith('m2_conversations_v1::') && event.key.endsWith(`::${this.activeEmail}`)) {
+          void this.checkCloudStatusAndMerge();
+        }
+      });
+
+      // 6. Ensure pending deletions / pins / messages flush if the tab closes or refreshes immediately
       const flushWithKeepalive = () => {
         if (!this.activeEmail || !this.hasPendingLocalChanges) return;
         try {
@@ -116,7 +130,8 @@ export class CloudSyncManager {
           const deletedIds = convStore.getDeletedIds();
           fetch('/api/sync/push', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: AuthClient.getInstance().getAuthHeaders({ 'Content-Type': 'application/json' }),
+            credentials: 'include',
             body: JSON.stringify({
               email: this.activeEmail,
               conversations: allConvs,
@@ -132,7 +147,11 @@ export class CloudSyncManager {
       window.addEventListener('beforeunload', flushWithKeepalive);
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
-          if (document.hidden) flushWithKeepalive();
+          if (document.hidden) {
+            flushWithKeepalive();
+          } else if (this.activeEmail) {
+            void this.checkCloudStatusAndMerge();
+          }
         });
       }
     }
@@ -194,6 +213,9 @@ export class CloudSyncManager {
       if (hasAccountOwnedChats || Object.keys(convStore.getDeletedIds()).length > 0) {
         await this.pushToCloud();
       }
+    } else if (this.activeEmail) {
+      // Re-authenticated with the same email: check immediately for newer edits from other devices
+      await this.checkCloudStatusAndMerge();
     }
   }
 
@@ -221,7 +243,11 @@ export class CloudSyncManager {
     this.setSyncState('syncing');
 
     try {
-      const res = await fetch(`/api/sync/pull?email=${encodeURIComponent(targetEmail)}`);
+      const res = await fetch(`/api/sync/pull?email=${encodeURIComponent(targetEmail)}`, {
+        method: 'GET',
+        headers: AuthClient.getInstance().getAuthHeaders(),
+        credentials: 'include',
+      });
       if (!res.ok) {
         throw new Error(`Sync pull HTTP error: ${res.status}`);
       }
@@ -318,7 +344,8 @@ export class CloudSyncManager {
 
       const res = await fetch('/api/sync/push', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: AuthClient.getInstance().getAuthHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'include',
         body: JSON.stringify({
           email: this.activeEmail,
           conversations: allConvs,
@@ -379,7 +406,11 @@ export class CloudSyncManager {
     }
 
     try {
-      const res = await fetch(`/api/sync/status?email=${encodeURIComponent(this.activeEmail)}`);
+      const res = await fetch(`/api/sync/status?email=${encodeURIComponent(this.activeEmail)}`, {
+        method: 'GET',
+        headers: AuthClient.getInstance().getAuthHeaders(),
+        credentials: 'include',
+      });
       if (!res.ok) return;
 
       const data = await res.json();

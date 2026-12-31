@@ -311,6 +311,45 @@ function resolveSyncedBooleanField(
 // Automatic Multi-Device Chat History Cloud Sync API Endpoints
 // ============================================================================
 
+function ensureSyncEmailAuthorized(
+  req: express.Request,
+  res: express.Response,
+  requestedEmail: string
+): boolean {
+  const authUser = (req as AuthenticatedRequest).authUser;
+  const userEmail = (authUser?.email || '').trim().toLowerCase();
+  if (!authUser || !userEmail) {
+    res.status(403).json({
+      success: false,
+      code: 'SYNC_EMAIL_REQUIRED',
+      error: 'An account with a verified email address is required for cross-device cloud sync.',
+    });
+    return false;
+  }
+  if (userEmail !== requestedEmail) {
+    res.status(403).json({
+      success: false,
+      code: 'SYNC_EMAIL_MISMATCH',
+      error: 'You can only synchronize data belonging to your own signed-in email account.',
+    });
+    return false;
+  }
+  return true;
+}
+
+function writeSyncFileAtomic(filePath: string, data: unknown): void {
+  if (!fs.existsSync(SYNC_DIR)) {
+    fs.mkdirSync(SYNC_DIR, { recursive: true });
+  }
+  const resolved = path.resolve(filePath);
+  if (!resolved.startsWith(SYNC_DIR + path.sep)) {
+    throw new Error('Sync storage path violation.');
+  }
+  const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, resolved);
+}
+
 /**
  * GET /api/sync/pull?email=<user@example.com>
  * Pulls all conversations stored in the cloud for this email when logging in on any device.
@@ -321,6 +360,7 @@ app.get('/api/sync/pull', (req, res) => {
   if (!filePath) {
     return res.status(400).json({ success: false, error: 'A valid email parameter is required.' });
   }
+  if (!ensureSyncEmailAuthorized(req, res, email)) return;
 
   if (!fs.existsSync(filePath)) {
     return res.json({
@@ -369,6 +409,7 @@ app.post('/api/sync/push', (req, res) => {
       error: 'Valid email and conversations array required for cloud sync.',
     });
   }
+  if (!ensureSyncEmailAuthorized(req, res, cleanEmail)) return;
 
   const boundedConversations = sanitizeSyncObject(conversations.slice(0, 500));
   const incomingDeletedIds = sanitizeSyncObject(
@@ -489,7 +530,7 @@ app.post('/api/sync/push', (req, res) => {
       deletedIds: mergedDeletedIds,
     };
 
-    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
+    writeSyncFileAtomic(filePath, payload);
 
     return res.json({
       success: true,
@@ -513,6 +554,7 @@ app.get('/api/sync/status', (req, res) => {
   if (!filePath) {
     return res.status(400).json({ success: false, error: 'Valid email required' });
   }
+  if (!ensureSyncEmailAuthorized(req, res, email)) return;
 
   if (!fs.existsSync(filePath)) {
     return res.json({ exists: false, count: 0, lastSyncedAt: null });

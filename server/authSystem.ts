@@ -15,6 +15,125 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
+function resolveFirebaseProjectId(): string {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { projectId?: string };
+      if (typeof parsed?.projectId === 'string' && parsed.projectId.trim()) {
+        return parsed.projectId.trim();
+      }
+    }
+  } catch {
+    // Fallback to env var if config file is unavailable
+  }
+  return (process.env.FIREBASE_PROJECT_ID || '').trim();
+}
+
+const GOOGLE_SECURETOKEN_JWK_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+let cachedGoogleJwks: { keys: Map<string, crypto.KeyObject>; expiresAt: number } | null = null;
+
+async function fetchGoogleSigningKey(kid: string): Promise<crypto.KeyObject | null> {
+  const now = Date.now();
+  if (cachedGoogleJwks && cachedGoogleJwks.expiresAt > now) {
+    const hit = cachedGoogleJwks.keys.get(kid);
+    if (hit) return hit;
+  }
+  const resp = await fetch(GOOGLE_SECURETOKEN_JWK_URL, { method: 'GET' });
+  if (!resp.ok) return null;
+  const body = (await resp.json()) as { keys?: Array<Record<string, unknown>> };
+  const map = new Map<string, crypto.KeyObject>();
+  if (Array.isArray(body?.keys)) {
+    for (const jwk of body.keys) {
+      const keyId = typeof jwk?.kid === 'string' ? jwk.kid : '';
+      if (!keyId) continue;
+      try {
+        const keyObj = crypto.createPublicKey({ key: jwk as any, format: 'jwk' });
+        map.set(keyId, keyObj);
+      } catch {
+        // Skip unrecognized JWK entries
+      }
+    }
+  }
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlMs = maxAgeMatch ? Math.max(60, Math.min(21600, Number(maxAgeMatch[1]))) * 1000 : 3600_000;
+  cachedGoogleJwks = { keys: map, expiresAt: now + ttlMs };
+  return map.get(kid) || null;
+}
+
+interface VerifiedFirebaseClaims {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  name?: string;
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseClaims | null> {
+  const projectId = resolveFirebaseProjectId();
+  if (!projectId || !idToken || typeof idToken !== 'string') return null;
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header: { alg?: string; kid?: string };
+  let payload: Record<string, unknown>;
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf-8')) as {
+      alg?: string;
+      kid?: string;
+    };
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return null;
+  }
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) return null;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIss = `https://securetoken.google.com/${projectId}`;
+  const exp = Number(payload.exp);
+  const iat = Number(payload.iat);
+  const authTime = Number(payload.auth_time ?? payload.iat);
+  if (
+    payload.iss !== expectedIss ||
+    payload.aud !== projectId ||
+    typeof payload.sub !== 'string' ||
+    !payload.sub.trim() ||
+    !Number.isFinite(exp) ||
+    exp <= nowSec ||
+    !Number.isFinite(iat) ||
+    iat > nowSec + 300 ||
+    !Number.isFinite(authTime) ||
+    authTime > nowSec + 300
+  ) {
+    return null;
+  }
+
+  const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const emailVerified = payload.email_verified === true;
+  if (!email || !isValidEmail(email) || !emailVerified) return null;
+
+  const signingKey = await fetchGoogleSigningKey(header.kid);
+  if (!signingKey) return null;
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigBuf = Buffer.from(sigB64, 'base64url');
+  const ok = verifier.verify(signingKey, sigBuf);
+  if (!ok) return null;
+
+  return {
+    uid: payload.sub.trim(),
+    email,
+    emailVerified: true,
+    name: typeof payload.name === 'string' ? payload.name.trim() : undefined,
+  };
+}
+
 export type AppUserRole = 'admin' | 'developer' | 'operator' | 'user';
 export type AccountStatus = 'active' | 'disabled';
 
@@ -865,6 +984,15 @@ export function createAuthRouter(): express.Router {
       }
     }
 
+    if (!matched && !normalizedId.includes('@') && normalizedId.length >= 3) {
+      const emailPrefixMatches = users.filter(
+        (u) => u.email && u.email.split('@')[0].trim().toLowerCase() === normalizedId
+      );
+      if (emailPrefixMatches.length === 1) {
+        matched = emailPrefixMatches[0];
+      }
+    }
+
     // Always run bcrypt compare against a real hash to resist timing side-channels
     const hashToCheck = matched?.passwordHash || BOOTSTRAP_ADMIN_BCRYPT_DIGEST;
     const passwordValid = await bcrypt.compare(password, hashToCheck);
@@ -892,10 +1020,18 @@ export function createAuthRouter(): express.Router {
         });
       }
 
+      if (!matched) {
+        return res.status(401).json({
+          success: false,
+          code: 'ACCOUNT_NOT_FOUND',
+          error: 'No account found with that username or email on this server. Create an account now or continue with Google.',
+        });
+      }
+
       return res.status(401).json({
         success: false,
         code: 'INVALID_CREDENTIALS',
-        error: 'Invalid username or password. Check your spelling, or sign up if this account has not been created on this server yet.',
+        error: 'Incorrect password for this account. Please check your password and try again.',
       });
     }
 
@@ -927,6 +1063,118 @@ export function createAuthRouter(): express.Router {
       success: true,
       authenticated: true,
       user: toPublicUser(matched),
+      mustChangePassword: false,
+      rememberMe,
+      keepSavingLoginInfo: requestedSaveLogin,
+      savedLogins,
+      expiresAt: session.expiresAt,
+      token,
+    });
+  });
+
+  /**
+   * POST /api/auth/firebase-session
+   * Verifies a Google/Firebase ID token cryptographically (RS256 against Google's public JWKS)
+   * and signs the user in immediately across any device — creating or linking by verified email.
+   */
+  router.post('/firebase-session', async (req, res) => {
+    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    const rememberMe = typeof req.body?.rememberMe === 'boolean' ? req.body.rememberMe : true;
+    const requestedSaveLogin =
+      typeof req.body?.saveLoginInfo === 'boolean' ? req.body.saveLoginInfo : true;
+
+    if (!idToken) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_ID_TOKEN',
+        error: 'Google verification token is required.',
+      });
+    }
+
+    let claims: VerifiedFirebaseClaims | null = null;
+    try {
+      claims = await verifyFirebaseIdToken(idToken);
+    } catch {
+      return res.status(503).json({
+        success: false,
+        code: 'GOOGLE_VERIFY_UNAVAILABLE',
+        error: 'Could not verify Google sign-in right now. Please try again.',
+      });
+    }
+
+    if (!claims) {
+      return res.status(401).json({
+        success: false,
+        code: 'INVALID_ID_TOKEN',
+        error: 'Google sign-in could not be verified or your email is unverified.',
+      });
+    }
+
+    const now = Date.now();
+    const users = loadUsers();
+    let user = users.find((u) => u.email && u.email.trim().toLowerCase() === claims!.email) as
+      | StoredAppUserWithPrefs
+      | undefined;
+
+    if (!user) {
+      const baseUsername =
+        claims.email.split('@')[0].replace(/[^a-z0-9._-]/gi, '').slice(0, 32) || 'user';
+      let candidateUsername = baseUsername;
+      if (users.some((u) => u.username.toLowerCase() === candidateUsername.toLowerCase())) {
+        candidateUsername = `${baseUsername}_${crypto.randomBytes(2).toString('hex')}`;
+      }
+      const randomPasswordSecret = crypto.randomBytes(32).toString('hex');
+      const passwordHash = await bcrypt.hash(randomPasswordSecret, BCRYPT_ROUNDS);
+      user = {
+        id: `usr_g_${crypto.createHash('sha256').update(claims.email).digest('hex').slice(0, 14)}`,
+        username: candidateUsername,
+        email: claims.email,
+        displayName:
+          claims.name && claims.name.length >= 1
+            ? claims.name.slice(0, 80)
+            : baseUsername.charAt(0).toUpperCase() + baseUsername.slice(1),
+        role: 'user',
+        status: 'active',
+        passwordHash,
+        mustChangePassword: false,
+        biometricReady: false,
+        keepSavingLogins: requestedSaveLogin,
+        createdAt: now,
+        updatedAt: now,
+        lastLoginAt: now,
+      };
+      users.push(user);
+    } else if (user.status !== 'active') {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_DISABLED',
+        error: 'This account has been disabled by an administrator.',
+      });
+    } else {
+      user.email = claims.email;
+      user.lastLoginAt = now;
+      user.updatedAt = now;
+      user.keepSavingLogins = requestedSaveLogin;
+      if (!user.displayName && claims.name) {
+        user.displayName = claims.name.slice(0, 80);
+      }
+    }
+
+    saveUsers(users);
+
+    let savedLogins: SavedLoginEntry[] = [];
+    if (requestedSaveLogin) {
+      savedLogins = upsertUserInDeviceVault(req, res, user, true);
+    } else {
+      const removed = removeUserFromVaultRecord(req, user.id);
+      savedLogins = removed.remaining;
+    }
+
+    const { session, token } = createSessionForUser(req, res, user, rememberMe);
+    return res.json({
+      success: true,
+      authenticated: true,
+      user: toPublicUser(user),
       mustChangePassword: false,
       rememberMe,
       keepSavingLoginInfo: requestedSaveLogin,

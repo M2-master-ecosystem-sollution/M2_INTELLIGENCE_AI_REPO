@@ -186,6 +186,10 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   const [jsonInput, setJsonInput] = useState<string>('');
   const [showAdvancedPairing, setShowAdvancedPairing] = useState(false);
   const [showAdvancedDiagnostics, setShowAdvancedDiagnostics] = useState(false);
+  const [showRecoveryForm, setShowRecoveryForm] = useState(false);
+  const [recoveryAppId, setRecoveryAppId] = useState('');
+  const [recoveryRegistrationId, setRecoveryRegistrationId] = useState('');
+  const [recoveryAppSecret, setRecoveryAppSecret] = useState('');
 
   // Universal discovery & registration manifest state
   const [editableConfig, setEditableConfig] = useState<TrackerEditableConfig>(() =>
@@ -905,6 +909,56 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
     }
   };
 
+  const handleRecoverRegistration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanAppId = recoveryAppId.trim();
+    const cleanRegId = recoveryRegistrationId.trim();
+    const cleanSecret = recoveryAppSecret.trim();
+    if (!cleanAppId || !cleanRegId || !cleanSecret) {
+      setFeedback({
+        type: 'error',
+        message: 'Enter App ID, Registration ID, and App Secret to recover an existing registration.',
+      });
+      return;
+    }
+    setBusyAction('recover');
+    setFeedback(null);
+    try {
+      const res = await connector.recoverRegistrationWithCredentials({
+        appId: cleanAppId,
+        registrationId: cleanRegId,
+        appSecret: cleanSecret,
+        endpointOverride: endpointInput.trim() || undefined,
+      });
+      if (res.success) {
+        // Immediately wipe secret from React state so it never lingers in memory
+        setRecoveryAppSecret('');
+        setShowRecoveryForm(false);
+        setEditableConfig((prev) => {
+          const next = { ...prev, appId: res.registration?.appId || cleanAppId };
+          saveLocalEditableConfig(next);
+          return next;
+        });
+        setFeedback({
+          type: 'success',
+          message: `Recovered existing registration '${res.registration?.appId || cleanAppId}' (${res.registration?.registrationId || cleanRegId}) without creating a duplicate.`,
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          message: res.error || 'Could not recover registration. Verify your App ID, Registration ID, and App Secret.',
+        });
+      }
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Network error while attempting registration recovery.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleTestConnection = async () => {
     setBusyAction('test');
     setFeedback(null);
@@ -1414,6 +1468,102 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
                   <span>Rotate Credentials</span>
                 </button>
               </div>
+            )}
+          </div>
+
+          {/* 2b. Recover Existing Registration */}
+          <div className="rounded-lg border border-stone-400/60 dark:border-stone-800 bg-stone-300/50 dark:bg-[#181818] overflow-hidden">
+            <button
+              type="button"
+              data-testid="toggle-recovery-form-btn"
+              onClick={() => setShowRecoveryForm((v) => !v)}
+              className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-semibold text-stone-900 dark:text-stone-100 bg-stone-300/70 dark:bg-[#141414] hover:bg-stone-300 dark:hover:bg-[#1f1f1f] transition"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span>Recover Existing Registration</span>
+              </span>
+              {showRecoveryForm ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+              )}
+            </button>
+
+            {showRecoveryForm && (
+              <form
+                onSubmit={handleRecoverRegistration}
+                autoComplete="off"
+                className="p-3 space-y-2 border-t border-stone-300 dark:border-stone-800"
+              >
+                <p className="text-[10px] text-stone-700 dark:text-stone-400 leading-snug">
+                  Restore a previously registered Child App identity after clearing browser storage without creating a duplicate record in M2 Master. App Secret is sent directly to the verification API and never saved in manifests.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="m2-recovery-app-id"
+                      className="block text-[10px] font-medium text-stone-800 dark:text-stone-300"
+                    >
+                      App ID
+                    </label>
+                    <input
+                      id="m2-recovery-app-id"
+                      type="text"
+                      value={recoveryAppId}
+                      onChange={(e) => setRecoveryAppId(e.target.value)}
+                      placeholder="m2app_..."
+                      className="w-full px-2 py-1.5 rounded-md border border-stone-400/70 dark:border-stone-700 bg-stone-200 dark:bg-[#111111] font-mono text-[10px] text-stone-900 dark:text-stone-100 placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="m2-recovery-reg-id"
+                      className="block text-[10px] font-medium text-stone-800 dark:text-stone-300"
+                    >
+                      Registration ID
+                    </label>
+                    <input
+                      id="m2-recovery-reg-id"
+                      type="text"
+                      value={recoveryRegistrationId}
+                      onChange={(e) => setRecoveryRegistrationId(e.target.value)}
+                      placeholder="reg_..."
+                      className="w-full px-2 py-1.5 rounded-md border border-stone-400/70 dark:border-stone-700 bg-stone-200 dark:bg-[#111111] font-mono text-[10px] text-stone-900 dark:text-stone-100 placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="m2-recovery-app-secret"
+                    className="block text-[10px] font-medium text-stone-800 dark:text-stone-300"
+                  >
+                    App Secret
+                  </label>
+                  <input
+                    id="m2-recovery-app-secret"
+                    type="password"
+                    autoComplete="new-password"
+                    value={recoveryAppSecret}
+                    onChange={(e) => setRecoveryAppSecret(e.target.value)}
+                    placeholder="Enter issued App Secret"
+                    className="w-full px-2 py-1.5 rounded-md border border-stone-400/70 dark:border-stone-700 bg-stone-200 dark:bg-[#111111] font-mono text-[10px] text-stone-900 dark:text-stone-100 placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  data-testid="submit-recovery-btn"
+                  disabled={busyAction !== null}
+                  className="w-full py-1.5 px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>{busyAction === 'recover' ? 'Recovering...' : 'Recover Registration'}</span>
+                </button>
+              </form>
             )}
           </div>
 
