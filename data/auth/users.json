@@ -13,5 +13,35 @@
     "updatedAt": 1797795425164,
     "lastLoginAt": 1797795425164,
     "keepSavingLogins": true
+  },
+  {
+    "id": "usr_e9b01a51cfc4a57f",
+    "username": "smoke_1798728358327",
+    "email": "smoke_ai_1798728358327@example.com",
+    "displayName": "smoke_1798728358327",
+    "role": "user",
+    "status": "active",
+    "passwordHash": "$2b$12$I6KHvpsjKDKbVerlwVpFPOkomMpk1yy3XMWX8VKbFcf15v.CrkD9a",
+    "mustChangePassword": false,
+    "biometricReady": false,
+    "keepSavingLogins": true,
+    "createdAt": 1798728358344,
+    "updatedAt": 1798728358344,
+    "lastLoginAt": 1798728358344
+  },
+  {
+    "id": "usr_3fed363da8a8ff47",
+    "username": "smoke_1798728367493",
+    "email": "smoke_ai_1798728367493@example.com",
+    "displayName": "smoke_1798728367493",
+    "role": "user",
+    "status": "active",
+    "passwordHash": "$2b$12$Uk.gUQTVGYEXTkhyOEjDI.1bWX2tbbiJIA9s8Nc.W1LzWbhps6lci",
+    "mustChangePassword": false,
+    "biometricReady": false,
+    "keepSavingLogins": true,
+    "createdAt": 1798728367513,
+    "updatedAt": 1798728367513,
+    "lastLoginAt": 1798728367513
   }
 ]

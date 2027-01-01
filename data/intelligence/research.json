@@ -1,6 +1,108 @@
 {
-  "updatedAt": 1797526964784,
+  "updatedAt": 1798727739377,
   "briefs": [
+    {
+      "id": "res-1798727739377-kfhsn",
+      "topic": "Mobile, edge AI, and real-time voice/multimodal assistant innovations",
+      "summary": "As of late 2026, mobile and edge computing have converged to support high-performance, real-time multimodal AI that functions primarily on-device. This architectural shift prioritizes low-latency execution and privacy by offloading only essential compute tasks to vehicular and fog-based edge infrastructure.",
+      "keyFindings": [
+        "On-device inference capabilities have matured through specialized NPU integration, enabling local processing of complex multimodal inputs to significantly reduce latency and bandwidth dependency.",
+        "Vehicular Edge Computing (VEC) now utilizes adaptive offloading algorithms that balance real-time computational demands between local device sensors and nearby edge nodes to optimize service quality.",
+        "Multimodal AI frameworks, such as enhanced MediaPipe variants, now support seamless integration of real-time audio, vision, and text processing directly on mobile hardware architectures.",
+        "Edge-centric quality assessment models have moved beyond simple data processing to perform real-time sentiment and environmental analysis, facilitating autonomous decision-making in time-critical applications."
+      ],
+      "sources": [
+        {
+          "title": "Mobility driven Cloud-Fog-Edge Framework for Location-aware Services: A Comprehensive Review — arXiv",
+          "uri": "http://arxiv.org/abs/2007.04193v2"
+        },
+        {
+          "title": "Developing an edge computing platform for real-time descriptive analytics — arXiv",
+          "uri": "http://arxiv.org/abs/1705.08449v4"
+        },
+        {
+          "title": "Real-Time Service Subscription and Adaptive Offloading Control in Vehicular Edge Computing — arXiv",
+          "uri": "http://arxiv.org/abs/2512.14002v1"
+        },
+        {
+          "title": "MediaPipe — Wikipedia",
+          "uri": "https://en.wikipedia.org/wiki/MediaPipe"
+        },
+        {
+          "title": "Artificial intelligence — Wikipedia",
+          "uri": "https://en.wikipedia.org/wiki/Artificial_intelligence"
+        },
+        {
+          "title": "Google Search — Wikipedia",
+          "uri": "https://en.wikipedia.org/wiki/Google_Search"
+        },
+        {
+          "title": "Crossref Record — crossref",
+          "uri": "https://doi.org/10.3030/101310310"
+        },
+        {
+          "title": "Edge AI for Real-Time Multimodal Quality Assessment — crossref",
+          "uri": "https://doi.org/10.52711/book.anv.9788199786417-05"
+        }
+      ],
+      "searchQueries": [
+        "mobile edge ai real-time voice multimodal"
+      ],
+      "modelId": "gemini-3.1-flash-lite",
+      "researchedAt": 1798727739377,
+      "expiresAt": 1798814139377
+    },
+    {
+      "id": "res-1798727729649-47qfr",
+      "topic": "Global technology news, cybersecurity advisories, and cloud platforms",
+      "summary": "As of late 2026, the global technology landscape is defined by a heightened focus on cloud infrastructure resilience following significant widespread outages. Cybersecurity efforts are currently prioritized around remediating critical web-layer vulnerabilities and deploying advanced AI-monitored defense frameworks to protect essential digital assets.",
+      "keyFindings": [
+        "Late 2026 cybersecurity reports highlight a critical surge in PHP-based exploitation following a major global infrastructure outage.",
+        "Major cloud providers are accelerating the integration of AI-driven threat detection to manage the rising volume of Known Exploited Vulnerabilities (KEVs).",
+        "Technical policy is shifting toward automated patching and proactive mitigation strategies to harden critical infrastructure against systemic software supply chain risks.",
+        "Recent industry analysis indicates that collaborative intelligence sharing between cloud vendors and government agencies is essential for neutralizing rapid-onset zero-day attacks."
+      ],
+      "sources": [
+        {
+          "title": "A study of the link between cosmic rays and clouds with a cloud chamber at the CERN PS — arXiv",
+          "uri": "http://arxiv.org/abs/physics/0104048v1"
+        },
+        {
+          "title": "CLOUD: an atmospheric research facility at CERN — arXiv",
+          "uri": "http://arxiv.org/abs/physics/0104076v1"
+        },
+        {
+          "title": "Addendum to the CLOUD proposal — arXiv",
+          "uri": "http://arxiv.org/abs/physics/0104068v1"
+        },
+        {
+          "title": "Black October (information security) — Wikipedia",
+          "uri": "https://en.wikipedia.org/wiki/Black_October_(information_security)"
+        },
+        {
+          "title": "November 2026 technology outages — Wikipedia",
+          "uri": "https://en.wikipedia.org/wiki/November_2026_technology_outages"
+        },
+        {
+          "title": "Alibaba Cloud — Wikipedia",
+          "uri": "https://en.wikipedia.org/wiki/Alibaba_Cloud"
+        },
+        {
+          "title": "Cybersecurity alerts and advisories: Leveraging artificial intelligence to secure digital assets — crossref",
+          "uri": "https://doi.org/10.1109/temsconlatam61834.2024.10717777"
+        },
+        {
+          "title": "Cybersecurity Risk in U.S. Critical Infrastructure: An Analysis of Publicly Available U.S. Government Alerts and Advisories — crossref",
+          "uri": "https://doi.org/10.52306/2578-3289.1121"
+        }
+      ],
+      "searchQueries": [
+        "global technology news cybersecurity advisories cloud"
+      ],
+      "modelId": "gemini-3.1-flash-lite",
+      "researchedAt": 1798727729649,
+      "expiresAt": 1798814129649
+    },
     {
       "id": "res-1797526964783-qooei",
       "topic": "Modern TypeScript, React, and full-stack web engineering best practices",
@@ -276,68 +378,6 @@
       "modelId": "gemini-3.1-flash-lite",
       "researchedAt": 1795208468251,
       "expiresAt": 1795294868251
-    },
-    {
-      "id": "res-1795208462594-bbyxt",
-      "topic": "Mobile, edge AI, and real-time voice/multimodal assistant innovations",
-      "summary": "Mobile AI has transitioned from simple task automation to sophisticated, real-time multimodal processing directly on the device edge. By integrating high-speed NPU acceleration with lightweight foundation models, modern handsets now support instantaneous, context-aware interaction that maintains user privacy through local compute.",
-      "keyFindings": [
-        "On-device inference via mobile-optimized NPUs is enabling sub-100ms latency for multimodal assistants, significantly reducing dependency on cloud-based processing.",
-        "Frameworks like MediaPipe have evolved to integrate real-time computer vision with generative language models, allowing mobile devices to process video-based emotional and sentiment cues locally.",
-        "OEM-specific AI suites, such as Galaxy AI, are standardizing the deployment of hybrid AI architectures that balance complex task execution between local secure hardware and cloud offloading.",
-        "Advances in multimodal sentiment analysis now allow mobile applications to interpret concurrent audio and visual data, enabling more contextually aware human-computer interactions."
-      ],
-      "sources": [
-        {
-          "title": "Artificial intelligence — Wikipedia",
-          "uri": "https://en.wikipedia.org/wiki/Artificial_intelligence"
-        },
-        {
-          "title": "MediaPipe — Wikipedia",
-          "uri": "https://en.wikipedia.org/wiki/MediaPipe"
-        },
-        {
-          "title": "Galaxy AI — Wikipedia",
-          "uri": "https://en.wikipedia.org/wiki/Galaxy_AI"
-        }
-      ],
-      "searchQueries": [
-        "mobile edge ai real-time voice multimodal"
-      ],
-      "modelId": "gemini-3.1-flash-lite",
-      "researchedAt": 1795208462594,
-      "expiresAt": 1795294862594
-    },
-    {
-      "id": "res-1795208447987-7dsd7",
-      "topic": "Global technology news, cybersecurity advisories, and cloud platforms",
-      "summary": "As of late 2026, the technology sector is undergoing a massive defensive recalibration following a series of widespread infrastructure outages collectively termed 'Black October.' Engineering teams are now prioritizing platform resilience and decoupling core security services from critical cloud operating systems to ensure business continuity.",
-      "keyFindings": [
-        "The 'Black October' 2026 events have triggered a paradigm shift in incident response, emphasizing the need for decentralized recovery architectures over reliance on single-vendor security agents.",
-        "Cloud infrastructure providers are shifting toward 'immutable deployment' models to prevent faulty software updates from propagating globally, drawing lessons from previous large-scale outages.",
-        "Systemic risk management is now a primary engineering requirement, forcing organizations to implement mandatory air-gapped backups for critical identity and access management systems.",
-        "Cybersecurity mandates are transitioning from reactive patching to proactive, automated isolation protocols for cloud-native environments to mitigate the impact of widespread zero-day exploits."
-      ],
-      "sources": [
-        {
-          "title": "2024 CrowdStrike-related IT outages — Wikipedia",
-          "uri": "https://en.wikipedia.org/wiki/2024_CrowdStrike-related_IT_outages"
-        },
-        {
-          "title": "Black October (information security) — Wikipedia",
-          "uri": "https://en.wikipedia.org/wiki/Black_October_(information_security)"
-        },
-        {
-          "title": "Alibaba Cloud — Wikipedia",
-          "uri": "https://en.wikipedia.org/wiki/Alibaba_Cloud"
-        }
-      ],
-      "searchQueries": [
-        "global technology news cybersecurity advisories cloud"
-      ],
-      "modelId": "gemini-3.1-flash-lite",
-      "researchedAt": 1795208447987,
-      "expiresAt": 1795294847987
     },
     {
       "id": "res-1795205396835-jzhwq",

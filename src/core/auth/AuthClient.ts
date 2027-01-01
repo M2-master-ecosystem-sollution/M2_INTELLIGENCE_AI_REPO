@@ -46,6 +46,8 @@ export interface AuthClientState {
   savedLogins: SavedLoginProfile[];
   keepSavingLoginInfo: boolean;
   isCurrentLoginSaved: boolean;
+  /** Internal flag: true when opened offline from a previously authenticated profile awaiting server revalidation */
+  offlineSession?: boolean;
 }
 
 export interface AuthActionResult {
@@ -73,7 +75,9 @@ export class AuthClient {
     savedLogins: [],
     keepSavingLoginInfo: true,
     isCurrentLoginSaved: false,
+    offlineSession: false,
   };
+  private onlineRevalidationAttached = false;
   private listeners: Set<(state: AuthClientState) => void> = new Set();
 
   private constructor() {
@@ -178,6 +182,7 @@ export class AuthClient {
       savedLogins,
       keepSavingLoginInfo,
       isCurrentLoginSaved: savedLogins.some((entry) => entry.userId === user.id),
+      offlineSession: false,
     };
 
     AccountManager.getInstance().bindAuthenticatedAccount({
@@ -202,8 +207,62 @@ export class AuthClient {
       savedLogins: this.state.savedLogins,
       keepSavingLoginInfo: this.readLocalKeepSavingPreference(),
       isCurrentLoginSaved: false,
+      offlineSession: false,
     };
     this.notify();
+  }
+
+  private tryRestoreOfflineLocalSession(): boolean {
+    const profile = AccountManager.getInstance().getProfile();
+    if (!profile || profile.provider === 'guest' || !profile.id) {
+      return false;
+    }
+    const username =
+      profile.email && profile.email.includes('@')
+        ? profile.email.split('@')[0]
+        : (profile.name || 'user').toLowerCase().replace(/\s+/g, '_');
+    const role: AuthUserView['role'] =
+      profile.role === 'admin' || profile.role === 'developer' || profile.role === 'operator'
+        ? profile.role
+        : 'user';
+
+    // Strictly NO forged server token — server endpoints remain protected until online revalidation
+    this.sessionToken = null;
+    this.state = {
+      ...this.state,
+      loading: false,
+      authenticated: true,
+      offlineSession: true,
+      mustChangePassword: false,
+      rememberMe: true,
+      expiresAt: null,
+      user: {
+        id: profile.id,
+        username,
+        email: profile.email,
+        displayName: profile.name || username,
+        role,
+        status: 'active',
+        mustChangePassword: false,
+        biometricReady: false,
+        createdAt: profile.createdAt || Date.now(),
+        lastLoginAt: profile.lastLoginAt || Date.now(),
+      },
+      keepSavingLoginInfo: this.readLocalKeepSavingPreference(),
+      isCurrentLoginSaved: this.state.savedLogins.some((entry) => entry.userId === profile.id),
+    };
+    this.notify();
+    return true;
+  }
+
+  private attachOnlineRevalidation(): void {
+    if (this.onlineRevalidationAttached || typeof window === 'undefined') return;
+    this.onlineRevalidationAttached = true;
+    window.addEventListener('online', () => {
+      if (this.state.offlineSession) {
+        void this.initialize();
+      }
+    });
   }
 
   private createWrappedFetch(rawFetch: typeof window.fetch): typeof window.fetch {
@@ -325,8 +384,11 @@ export class AuthClient {
 
   public async initialize(): Promise<AuthClientState> {
     this.installApiAuthBridge();
+    this.attachOnlineRevalidation();
     if (typeof fetch !== 'function') {
-      this.clearAuthenticatedSession(false);
+      if (!this.tryRestoreOfflineLocalSession()) {
+        this.clearAuthenticatedSession(false);
+      }
       return this.getState();
     }
 
@@ -381,7 +443,10 @@ export class AuthClient {
         this.clearAuthenticatedSession(false);
       }
     } catch {
-      this.clearAuthenticatedSession(false);
+      // Only on network unreachability (never HTTP 401/403!), allow prior non-guest local profile offline
+      if (!this.tryRestoreOfflineLocalSession()) {
+        this.clearAuthenticatedSession(false);
+      }
     }
 
     return this.getState();

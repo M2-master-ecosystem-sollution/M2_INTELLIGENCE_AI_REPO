@@ -10,6 +10,7 @@
  */
 
 import type { ChatMessage, IBackupRestoreRollbackEngine } from '../contracts/layers.js';
+import { OfflinePersistenceEngine } from '../sync/OfflinePersistenceEngine.js';
 
 export const DEV_ENVIRONMENT_CONV_ID = 'm2_default_development_environment';
 export const DEV_ENVIRONMENT_TITLE = 'Development Environment';
@@ -97,6 +98,9 @@ export class ConversationStore {
       this.saveToStorage(false);
     }
 
+    // Silent IndexedDB backup recovery if localStorage was empty or evicted
+    void this.hydrateFromIndexedDBIfNeeded(this.accountKey);
+
     // Mandatory forever auto-save: flush on tab hide/close/refresh
     if (typeof window !== 'undefined') {
       const flush = () => this.flushSave();
@@ -107,6 +111,33 @@ export class ConversationStore {
           if (document.hidden) flush();
         });
       }
+    }
+  }
+
+  private async hydrateFromIndexedDBIfNeeded(expectedAccountKey: string): Promise<void> {
+    try {
+      const hasMessages = Array.from(this.conversations.values()).some(
+        (c) => c.id !== DEV_ENVIRONMENT_CONV_ID && (c.messages || []).length > 0
+      );
+      if (hasMessages) return;
+
+      const snapshot = await OfflinePersistenceEngine.getInstance().getRecord<{
+        conversations: SavedConversation[];
+        deletedIds?: Record<string, number>;
+      }>(expectedAccountKey, 'conversations_snapshot_v1');
+
+      if (!snapshot || !Array.isArray(snapshot.conversations) || this.accountKey !== expectedAccountKey) {
+        return;
+      }
+
+      const idbHasMessages = snapshot.conversations.some(
+        (c) => c && c.id !== DEV_ENVIRONMENT_CONV_ID && Array.isArray(c.messages) && c.messages.length > 0
+      );
+      if (!idbHasMessages) return;
+
+      this.mergeCloudConversations(snapshot.conversations, false, snapshot.deletedIds);
+    } catch {
+      // Non-fatal silent recovery fallback
     }
   }
 
@@ -179,6 +210,7 @@ export class ConversationStore {
     }
 
     this.saveToStorage(true);
+    void this.hydrateFromIndexedDBIfNeeded(this.accountKey);
     return true;
   }
 
@@ -282,6 +314,15 @@ export class ConversationStore {
       if (notify) {
         this.notifyListeners();
       }
+      // Non-blocking durable IndexedDB mirror for offline restart resilience
+      void OfflinePersistenceEngine.getInstance().putRecord(
+        this.accountKey,
+        'conversations_snapshot_v1',
+        {
+          conversations: list,
+          deletedIds: Object.fromEntries(this.deletedIds),
+        }
+      );
     } catch (err) {
       console.warn('[ConversationStore] Failed to save conversations to storage:', err);
     }

@@ -11,6 +11,7 @@
 
 import type { VoiceInputResult, AudioSynthesisResult, SpeechSynthesisOptions } from '../contracts/multimodal.js';
 import type { IDeepNeuralIntelligenceEngine } from '../contracts/layers.js';
+import { AuthClient } from '../auth/AuthClient.js';
 
 export type GeminiVoiceName = 'Kore' | 'Zephyr';
 
@@ -107,7 +108,8 @@ export class AudioVoiceService {
     const audioBase64 = arrayBufferToBase64(buffer);
     const res = await fetch('/api/ai/transcribe', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: AuthClient.getInstance().getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         audioBase64,
         mimeType: resolvedMime,
@@ -403,7 +405,8 @@ export class AudioVoiceService {
       try {
         const res = await fetch('/api/ai/tts', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: AuthClient.getInstance().getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             text: cleanText,
             voiceName,

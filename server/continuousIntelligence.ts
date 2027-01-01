@@ -817,7 +817,7 @@ ${(assistantReply || '').slice(0, 4800)}`;
 
         const response = await Promise.race([
           ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model: 'gemini-3.5-flash-lite',
             contents: prompt,
             config: {
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
@@ -965,7 +965,7 @@ ${assistantReply.slice(0, 800)}`;
 
       const response = await Promise.race([
         ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite',
+          model: 'gemini-3.5-flash-lite',
           contents: extractionPrompt,
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
@@ -1544,7 +1544,7 @@ export async function runBackgroundResearchCycle(
     let parsed: { summary?: string; keyFindings?: string[] } = {};
     let sources: GroundingSource[] = [];
     let searchQueries: string[] = [];
-    const modelUsed = 'gemini-3.1-flash-lite';
+    const modelUsed = 'gemini-3.5-flash-lite';
 
     // Stage 1: Attempt native Gemini googleSearch tool only when not in quota cooldown
     let nativeSearchWorked = false;

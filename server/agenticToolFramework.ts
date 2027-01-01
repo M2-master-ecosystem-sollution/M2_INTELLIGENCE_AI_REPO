@@ -29,7 +29,7 @@ export type CallerRole = 'USER' | 'OPERATOR' | 'MASTER' | 'ADMIN' | 'GUEST';
 export const MAX_AGENT_STEPS = 4;
 export const MAX_TOOL_OUTPUT_CHARS = 12000;
 export const DEFAULT_TOOL_TIMEOUT_MS = 15000;
-export const DEFAULT_AGENT_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_AGENT_MODEL = 'gemini-3.5-flash-lite';
 
 export type AgentToolCategory =
   | 'computation'
@@ -1879,11 +1879,7 @@ function dedupeSources(sources: readonly GroundingSource[]): GroundingSource[] {
 export async function runAgenticToolLoop(
   options: RunAgenticToolLoopOptions
 ): Promise<RunAgenticToolLoopResult> {
-  const isRequestedDeep =
-    Boolean(options.thinkHarder) ||
-    (options.activePlugins || []).includes('reasoning_engine') ||
-    options.reasoningDepth === 'deep';
-  const modelId = options.model || (isRequestedDeep ? DEFAULT_AGENT_MODEL : 'gemini-3.1-flash-lite');
+  const modelId = options.model || DEFAULT_AGENT_MODEL;
   const callerRole: CallerRole = options.callerRole || 'USER';
   const maxSteps = Math.max(1, Math.min(8, options.maxSteps ?? MAX_AGENT_STEPS));
   const reasoningProfileBase = resolveReasoningEngineProfile({

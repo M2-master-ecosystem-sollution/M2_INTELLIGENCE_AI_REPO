@@ -36,5 +36,45 @@
         "deviceName": "Android Browser"
       }
     ]
+  },
+  {
+    "vaultId": "vault_17b1c5a281b370a3b38ba6fe",
+    "secretHash": "8700068b8a4a1bac3a78a3d998dba3c667f624b6cbbe2912bb4d3e70005a0404",
+    "createdAt": 1798728358737,
+    "updatedAt": 1798728358737,
+    "entries": [
+      {
+        "userId": "usr_e9b01a51cfc4a57f",
+        "username": "smoke_1798728358327",
+        "email": "smoke_ai_1798728358327@example.com",
+        "displayName": "smoke_1798728358327",
+        "role": "user",
+        "savedAt": 1798728358737,
+        "lastLoginAt": 1798728358737,
+        "loginCount": 1,
+        "keepSaving": true,
+        "deviceName": "M2 Web Device"
+      }
+    ]
+  },
+  {
+    "vaultId": "vault_c9df87ffe21acec522ade4bc",
+    "secretHash": "dae3427884afa093ed31cb5d64f113a93a318163c89e8e18f0180d087c0954e9",
+    "createdAt": 1798728367892,
+    "updatedAt": 1798728367892,
+    "entries": [
+      {
+        "userId": "usr_3fed363da8a8ff47",
+        "username": "smoke_1798728367493",
+        "email": "smoke_ai_1798728367493@example.com",
+        "displayName": "smoke_1798728367493",
+        "role": "user",
+        "savedAt": 1798728367892,
+        "lastLoginAt": 1798728367892,
+        "loginCount": 1,
+        "keepSaving": true,
+        "deviceName": "M2 Web Device"
+      }
+    ]
   }
 ]

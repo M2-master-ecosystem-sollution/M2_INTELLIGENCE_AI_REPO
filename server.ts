@@ -15,6 +15,10 @@ import path from 'path';
 import crypto from 'crypto';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { createChildTrackingRouter } from './server/childTrackingApi.ts';
+import {
+  createChildTrackingAccessRouter,
+  requireChildTrackingAccess,
+} from './server/childTrackingAccess.ts';
 import { createAuthRouter, requireAuthenticatedUser, type AuthenticatedRequest } from './server/authSystem.ts';
 import { createMasterAuthRouter } from './server/masterAuth.ts';
 import {
@@ -376,6 +380,19 @@ app.get('/api/sync/pull', (req, res) => {
   try {
     const raw = fs.readFileSync(filePath, 'utf-8');
     const data = JSON.parse(raw);
+    const serverLastSyncedAt = Number(data.lastSyncedAt || 0) || Date.now();
+    const sinceParam = Number(req.query.since);
+    if (Number.isFinite(sinceParam) && sinceParam > 0 && serverLastSyncedAt <= sinceParam) {
+      return res.json({
+        success: true,
+        exists: true,
+        upToDate: true,
+        conversations: [],
+        deletedIds: {},
+        lastSyncedAt: serverLastSyncedAt,
+        email,
+      });
+    }
     const cleanDeletedIds = mergeDeletedIdsMap(data.deletedIds, undefined);
     const activeConversations = (Array.isArray(data.conversations) ? data.conversations : []).filter(
       (c: any) => c && typeof c.id === 'string' && !Object.prototype.hasOwnProperty.call(cleanDeletedIds, c.id)
@@ -383,9 +400,10 @@ app.get('/api/sync/pull', (req, res) => {
     return res.json({
       success: true,
       exists: true,
+      upToDate: false,
       conversations: activeConversations,
       deletedIds: cleanDeletedIds,
-      lastSyncedAt: data.lastSyncedAt || Date.now(),
+      lastSyncedAt: serverLastSyncedAt,
       email,
     });
   } catch (err) {
@@ -411,6 +429,12 @@ app.post('/api/sync/push', (req, res) => {
   }
   if (!ensureSyncEmailAuthorized(req, res, cleanEmail)) return;
 
+  const headerIdem = typeof req.headers['x-m2-idempotency-key'] === 'string'
+    ? req.headers['x-m2-idempotency-key'].trim()
+    : '';
+  const bodyIdem = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
+  const idempotencyKey = (headerIdem || bodyIdem).slice(0, 128);
+
   const boundedConversations = sanitizeSyncObject(conversations.slice(0, 500));
   const incomingDeletedIds = sanitizeSyncObject(
     deletedIds && typeof deletedIds === 'object' && !Array.isArray(deletedIds) ? deletedIds : undefined
@@ -419,14 +443,32 @@ app.post('/api/sync/push', (req, res) => {
   try {
     let existingConversations: any[] = [];
     let existingDeletedIds: Record<string, unknown> | undefined = undefined;
+    let existingOpKeys: string[] = [];
+    let existingLastSyncedAt = 0;
     if (fs.existsSync(filePath)) {
       try {
         const existing = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
         existingConversations = Array.isArray(existing.conversations) ? existing.conversations : [];
         existingDeletedIds = existing.deletedIds;
+        existingOpKeys = Array.isArray(existing.recentOpKeys)
+          ? existing.recentOpKeys.filter((k: unknown) => typeof k === 'string')
+          : [];
+        existingLastSyncedAt = Number(existing.lastSyncedAt || 0);
       } catch (e) {
         console.warn('[Cloud Sync Read Warning] Corrupted existing cache, recreating:', e);
       }
+    }
+
+    // Idempotency deduplication: retried submissions after dropped network ACKs return prior ACK cleanly
+    if (idempotencyKey && existingOpKeys.includes(idempotencyKey)) {
+      const cleanExistingDeleted = mergeDeletedIdsMap(existingDeletedIds, undefined);
+      return res.json({
+        success: true,
+        deduplicated: true,
+        count: existingConversations.length,
+        lastSyncedAt: existingLastSyncedAt || Date.now(),
+        deletedIds: cleanExistingDeleted,
+      });
     }
 
     const mergedDeletedIds = mergeDeletedIdsMap(existingDeletedIds, incomingDeletedIds);
@@ -523,17 +565,23 @@ app.post('/api/sync/push', (req, res) => {
       (a: any, b: any) => (b.updatedAt || 0) - (a.updatedAt || 0)
     );
 
+    const nextOpKeys = idempotencyKey
+      ? [...existingOpKeys.filter((k) => k !== idempotencyKey), idempotencyKey].slice(-200)
+      : existingOpKeys.slice(-200);
+
     const payload = {
       email: cleanEmail,
       lastSyncedAt: Date.now(),
       conversations: mergedList,
       deletedIds: mergedDeletedIds,
+      recentOpKeys: nextOpKeys,
     };
 
     writeSyncFileAtomic(filePath, payload);
 
     return res.json({
       success: true,
+      deduplicated: false,
       count: mergedList.length,
       lastSyncedAt: payload.lastSyncedAt,
       deletedIds: mergedDeletedIds,
@@ -580,6 +628,9 @@ app.get('/api/sync/status', (req, res) => {
 // ============================================================================
 // M2 Master Centralized Child Tracking API (/api/tracking)
 // ============================================================================
+app.use('/api/tracking/access', createChildTrackingAccessRouter());
+app.use('/api/tracking/discovery', requireChildTrackingAccess);
+app.use('/api/tracking/exports', requireChildTrackingAccess);
 app.use('/api/tracking', createChildTrackingRouter());
 
 // ============================================================================
@@ -643,9 +694,9 @@ app.all('/api/research/query', async (req, res) => {
 // Frontier AI Inference Proxy (Google Gemini via @google/genai)
 // ============================================================================
 
-const PRIMARY_AI_MODEL = 'gemini-3.1-flash-lite';
-const FALLBACK_AI_MODEL = 'gemini-4-hydrogen';
-const AI_REQUEST_TIMEOUT_MS = 22000;
+const PRIMARY_AI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_AI_MODEL = 'gemini-3.1-flash-lite';
+const AI_REQUEST_TIMEOUT_MS = 30000;
 
 function sanitizeSharedChatMemoryAddon(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -1389,14 +1440,14 @@ app.post('/api/agent/run', async (req, res) => {
     try {
       const result = await runAgenticToolLoop({
         ai,
-        model: canUseSecondaryModel() ? FALLBACK_AI_MODEL : PRIMARY_AI_MODEL,
+        model: PRIMARY_AI_MODEL,
         prompt: cleanPrompt,
         history: Array.isArray(history) ? history : undefined,
         systemInstruction: baseSys,
         attachments: boundedAttachments,
         activePlugins: Array.isArray(activePlugins) ? activePlugins : ['agentic_tools', 'reasoning_engine', 'web_search'],
         allowedTools: Array.isArray(allowedTools) ? allowedTools : undefined,
-        enableWebGrounding: enableWebGrounding !== false,
+        enableWebGrounding: enableWebGrounding !== false && canUseNativeGoogleSearch(),
         thinkHarder: Boolean(thinkHarder ?? true),
         reasoningDepth: typeof reasoningDepth === 'string' ? (reasoningDepth as any) : 'deep',
         callerRole,
@@ -1445,14 +1496,14 @@ app.post('/api/agent/run', async (req, res) => {
   try {
     const result = await runAgenticToolLoop({
       ai,
-      model: canUseSecondaryModel() ? FALLBACK_AI_MODEL : PRIMARY_AI_MODEL,
+      model: PRIMARY_AI_MODEL,
       prompt: cleanPrompt,
       history: Array.isArray(history) ? history : undefined,
       systemInstruction: baseSys,
       attachments: boundedAttachments,
       activePlugins: Array.isArray(activePlugins) ? activePlugins : ['agentic_tools', 'reasoning_engine', 'web_search'],
       allowedTools: Array.isArray(allowedTools) ? allowedTools : undefined,
-      enableWebGrounding: enableWebGrounding !== false,
+      enableWebGrounding: enableWebGrounding !== false && canUseNativeGoogleSearch(),
       thinkHarder: Boolean(thinkHarder ?? true),
       reasoningDepth: typeof reasoningDepth === 'string' ? (reasoningDepth as any) : 'deep',
       callerRole,
@@ -1662,7 +1713,7 @@ app.post('/api/ai/stream', async (req, res) => {
   const useWebSearch =
     !voiceMode && shouldEnableWebGrounding(cleanPrompt, effectiveGroundingSetting, hasAttachments);
   const allowNativeSearch = useWebSearch && canUseNativeGoogleSearch();
-  const preferHydrogen = isThinkHarder && canUseSecondaryModel();
+  const preferHydrogen = false;
   const runAgentLoop = shouldRunAgenticToolLoop({
     prompt: cleanPrompt,
     voiceMode: Boolean(voiceMode),
@@ -1982,7 +2033,7 @@ app.post('/api/ai/stream', async (req, res) => {
           systemInstruction: agentSysInst,
           attachments: boundedAttachments,
           activePlugins: pluginList,
-          enableWebGrounding: effectiveGroundingSetting !== false,
+          enableWebGrounding: allowNativeSearch,
           thinkHarder: isThinkHarder,
           reasoningDepth: typeof reasoningDepth === 'string' ? (reasoningDepth as any) : undefined,
           callerRole: resolveCallerRoleFromRequest(req),
@@ -2065,6 +2116,9 @@ app.post('/api/ai/stream', async (req, res) => {
         }
       } catch (agentErr: any) {
         res.off('close', onCloseAbort);
+        if (allowNativeSearch) {
+          markNativeSearchQuotaLimited(agentErr);
+        }
         console.log(
           '[Agentic Stream Fallback] Switching to standard streaming fallback:',
           agentErr?.message || agentErr
@@ -2469,7 +2523,7 @@ app.post('/api/ai/generate', async (req, res) => {
   const useWebSearch =
     !voiceMode && shouldEnableWebGrounding(cleanPrompt, effectiveGroundingSetting, hasAttachments);
   const allowNativeSearch = useWebSearch && canUseNativeGoogleSearch();
-  const preferHydrogen = isThinkHarder && canUseSecondaryModel();
+  const preferHydrogen = false;
   const runAgentLoop = shouldRunAgenticToolLoop({
     prompt: cleanPrompt,
     voiceMode: Boolean(voiceMode),
@@ -2642,7 +2696,7 @@ app.post('/api/ai/generate', async (req, res) => {
           systemInstruction: sysInst,
           attachments: boundedAttachments,
           activePlugins: pluginList,
-          enableWebGrounding: effectiveGroundingSetting !== false,
+          enableWebGrounding: allowNativeSearch,
           thinkHarder: isThinkHarder,
           reasoningDepth: typeof reasoningDepth === 'string' ? (reasoningDepth as any) : undefined,
           callerRole: resolveCallerRoleFromRequest(req),
@@ -2682,6 +2736,9 @@ app.post('/api/ai/generate', async (req, res) => {
           });
         }
       } catch (agentErr: any) {
+        if (allowNativeSearch) {
+          markNativeSearchQuotaLimited(agentErr);
+        }
         console.log('[Agentic Generate Fallback] Switching to standard generate fallback:', agentErr?.message || agentErr);
       }
     }

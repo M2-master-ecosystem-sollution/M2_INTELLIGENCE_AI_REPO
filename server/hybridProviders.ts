@@ -142,7 +142,7 @@ export class HybridProviderRegistry {
     };
 
     return [
-      build('gemini_primary', 'Cloud Primary (Gemini Flash-Lite)', 'cloud', 'gemini-3.1-flash-lite', cfg.geminiConfigured),
+      build('gemini_primary', 'Cloud Primary (Gemini Flash-Lite)', 'cloud', 'gemini-3.5-flash-lite', cfg.geminiConfigured),
       build('gemini_deep', 'Cloud Deep Reasoning (Gemini 4 Hydrogen)', 'cloud', 'gemini-4-hydrogen', cfg.geminiConfigured),
       build('local_http', 'Self-Hosted / Local Model Bridge', 'local', cfg.localModel, Boolean(cfg.localUrl), cfg.localUrl),
       build('external_http', 'External OpenAI-Compatible Provider', 'external', cfg.externalModel, cfg.externalConfigured, cfg.externalUrl),
@@ -278,7 +278,7 @@ export class HybridProviderRegistry {
           if (candidate === 'gemini_primary' || candidate === 'gemini_deep') {
             const ai = getAiClient();
             if (!ai) throw new Error('Gemini client unavailable');
-            const model = candidate === 'gemini_deep' ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite';
+            const model = candidate === 'gemini_deep' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
             const result = await ai.models.generateContent({
               model,
               contents: params.prompt,

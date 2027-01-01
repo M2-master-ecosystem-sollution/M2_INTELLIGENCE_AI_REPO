@@ -17,6 +17,7 @@ import type {
 import { LocalNeuralSynthesizer } from '../neural/LocalNeuralSynthesizer.js';
 import { SettingsManager } from '../settings/SettingsManager.js';
 import { AccountManager } from '../auth/AccountManager.js';
+import { AuthClient } from '../auth/AuthClient.js';
 
 export class AIProviderError extends Error {
   public readonly isAIProviderError = true;
@@ -105,10 +106,10 @@ export class GeminiModelAdapter implements IModelAdapter {
       try {
         const res = await fetch(`${this.getApiBaseUrl()}/api/ai/status`, {
           credentials: 'include',
-          headers: {
+          headers: AuthClient.getInstance().getAuthHeaders({
             Accept: 'application/json',
             'Cache-Control': 'no-store',
-          },
+          }),
         });
         if (res.ok && !(res.headers.get('content-type') || '').toLowerCase().includes('text/html')) {
           const data = await res.json();
@@ -134,11 +135,11 @@ export class GeminiModelAdapter implements IModelAdapter {
       await fetch(`${baseUrl}/api/ai/status?warmup=${Date.now()}`, {
         method: 'GET',
         credentials: 'include',
-        headers: {
+        headers: AuthClient.getInstance().getAuthHeaders({
           Accept: 'application/json',
           'Cache-Control': 'no-store',
           'X-Requested-With': 'XMLHttpRequest',
-        },
+        }),
         signal,
       });
     } catch {
@@ -369,12 +370,12 @@ export class GeminiModelAdapter implements IModelAdapter {
         const res = await fetch(`${baseUrl}/api/ai/stream`, {
           method: 'POST',
           credentials: 'include',
-          headers: {
+          headers: AuthClient.getInstance().getAuthHeaders({
             'Content-Type': 'application/json',
             Accept: 'text/event-stream, application/json',
             'Cache-Control': 'no-store',
             'X-Requested-With': 'XMLHttpRequest',
-          },
+          }),
           body: JSON.stringify(requestPayload),
           signal: controller.signal,
         });
@@ -652,12 +653,12 @@ export class GeminiModelAdapter implements IModelAdapter {
         fetch(`${baseUrl}/api/ai/generate`, {
           method: 'POST',
           credentials: 'include',
-          headers: {
+          headers: AuthClient.getInstance().getAuthHeaders({
             'Content-Type': 'application/json',
             Accept: 'application/json',
             'Cache-Control': 'no-store',
             'X-Requested-With': 'XMLHttpRequest',
-          },
+          }),
           body: JSON.stringify(
             streamTimeoutFallbackPayload
               ? {

@@ -26,7 +26,6 @@ import type {
 } from './core/contracts/layers.js';
 import type { IOptimizationEngine } from './core/contracts/optimization.js';
 import type { ActiveTab } from './components/Header.js';
-import { OfflineIndicator } from './components/OfflineIndicator.js';
 import { ConversationStore } from './core/chat/ConversationStore.js';
 import { CloudSyncManager } from './core/sync/CloudSyncManager.js';
 import { MasterAuthClient, type MasterAuthState } from './core/security/MasterAuthClient.js';
@@ -722,9 +721,6 @@ export default function App() {
 
       {/* Non-blocking Unsaved Changes & Critical Operation Confirmation Dialog */}
       <BackSafetyDialog />
-
-      {/* Live Offline Connectivity Notice */}
-      <OfflineIndicator />
 
       {/* Mobile Double-Back-to-Exit Toast */}
       {showExitHint && (

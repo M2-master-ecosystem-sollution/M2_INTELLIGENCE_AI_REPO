@@ -45,6 +45,11 @@ import { EngineRegistry } from '../../core/registry/EngineRegistry.js';
 import { ChildTrackingModuleEngine } from '../../core/engines/ChildTrackingModuleEngine.js';
 import { AuthClient } from '../../core/auth/AuthClient.js';
 import {
+  ChildTrackingAccessClient,
+  type ChildTrackingAccessState,
+} from '../../core/security/ChildTrackingAccessClient.js';
+import { ChildTrackingAccessGate } from './ChildTrackingAccessGate.js';
+import {
   CONNECTOR_INTERNAL_ID,
   M2ChildTrackingConnector,
   buildTrackingRegistrationJson,
@@ -164,6 +169,60 @@ const NAV_TABS: Array<{ id: TrackerTabId; label: string; icon: React.ReactNode }
 ];
 
 export const M2ChildTrackingConnectorPanel: React.FC = () => {
+  const accessClient = useMemo(() => ChildTrackingAccessClient.getInstance(), []);
+  const [accessState, setAccessState] = useState<ChildTrackingAccessState>(() =>
+    accessClient.getState()
+  );
+
+  useEffect(() => {
+    const unsub = accessClient.subscribe(setAccessState);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && accessClient.isAuthorized()) {
+        void accessClient.refreshStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [accessClient]);
+
+  if (!accessState.authorized || !accessClient.isAuthorized()) {
+    return (
+      <ChildTrackingAccessGate
+        onUnlocked={() => setAccessState(accessClient.getState())}
+      />
+    );
+  }
+
+  return (
+    <UnlockedM2ChildTrackingConnectorConsole
+      accessClient={accessClient}
+      onLock={() => {
+        void accessClient.lock('manual', null);
+      }}
+    />
+  );
+};
+
+interface UnlockedM2ChildTrackingConnectorConsoleProps {
+  accessClient: ChildTrackingAccessClient;
+  onLock: () => void;
+}
+
+const UnlockedM2ChildTrackingConnectorConsole: React.FC<
+  UnlockedM2ChildTrackingConnectorConsoleProps
+> = ({ accessClient, onLock }) => {
+  const guardAccess = useCallback((): boolean => {
+    if (!accessClient.isAuthorized()) {
+      accessClient.handleUnauthorizedResponse('M2 Child Tracking is locked. Enter password to unlock.');
+      return false;
+    }
+    accessClient.recordActivity();
+    return true;
+  }, [accessClient]);
+
   const connector = useMemo<M2ChildTrackingConnector>(() => {
     const registry = EngineRegistry.getInstance();
     const engine = registry.getEngine<ChildTrackingModuleEngine>(CONNECTOR_INTERNAL_ID);
@@ -287,14 +346,22 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   }, []);
 
   const fetchDiscovery = useCallback(async () => {
+    if (!accessClient.isAuthorized()) return;
     setDiscoveryLoading(true);
     try {
-      const headers = AuthClient.getInstance().getAuthHeaders();
+      const headers = accessClient.getAuthHeaders();
       const resp = await fetch('/api/tracking/discovery', {
         method: 'GET',
         headers,
         credentials: 'include',
       });
+      if (resp.status === 401) {
+        const errData = await resp.json().catch(() => null);
+        if (errData?.code === 'TRACKING_ACCESS_REQUIRED') {
+          accessClient.handleUnauthorizedResponse(errData?.error);
+        }
+        return;
+      }
       if (!resp.ok) return;
       const data = await resp.json();
       if (data?.success && data?.discovery) {
@@ -305,17 +372,25 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
     } finally {
       setDiscoveryLoading(false);
     }
-  }, []);
+  }, [accessClient]);
 
   const fetchExportHistory = useCallback(async () => {
+    if (!accessClient.isAuthorized()) return;
     const localItems = loadLocalExportHistory();
     try {
-      const headers = AuthClient.getInstance().getAuthHeaders();
+      const headers = accessClient.getAuthHeaders();
       const resp = await fetch('/api/tracking/exports', {
         method: 'GET',
         headers,
         credentials: 'include',
       });
+      if (resp.status === 401) {
+        const errData = await resp.json().catch(() => null);
+        if (errData?.code === 'TRACKING_ACCESS_REQUIRED') {
+          accessClient.handleUnauthorizedResponse(errData?.error);
+        }
+        return;
+      }
       if (!resp.ok) {
         setExportHistory(localItems);
         return;
@@ -335,7 +410,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
     } catch {
       setExportHistory(localItems);
     }
-  }, []);
+  }, [accessClient]);
 
   const recheckSatelliteReadiness = useCallback(
     async (options?: {
@@ -380,6 +455,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
 
   // Explicit user-triggered, consent-gated site reference GPS acquisition (never auto-run)
   const handleAcquireConsentedSiteCoordinates = useCallback(() => {
+    if (!guardAccess()) return;
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setEditableConfig((prev) => ({
         ...prev,
@@ -449,6 +525,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
 
   const buildManifestNow = useCallback(
     (showMessage = true) => {
+      if (!guardAccess()) return;
       try {
         const assignedAppId =
           importedResult?.appId ||
@@ -561,6 +638,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   }, [generatedManifest, buildManifestNow]);
 
   const handleDownloadManifest = useCallback(async () => {
+    if (!guardAccess()) return;
     if (!generatedManifest || !manifestJson) {
       setFeedback({ type: 'error', message: 'Generate tracking JSON before downloading.' });
       return;
@@ -604,15 +682,22 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
 
       // Persist export record to backend store best-effort
       try {
-        const headers = AuthClient.getInstance().getAuthHeaders({
+        const headers = accessClient.getAuthHeaders({
           'Content-Type': 'application/json',
         });
-        await fetch('/api/tracking/exports', {
+        const expResp = await fetch('/api/tracking/exports', {
           method: 'POST',
           headers,
           credentials: 'include',
           body: JSON.stringify({ record }),
         });
+        if (expResp.status === 401) {
+          const errData = await expResp.json().catch(() => null);
+          if (errData?.code === 'TRACKING_ACCESS_REQUIRED') {
+            accessClient.handleUnauthorizedResponse(errData?.error);
+            return;
+          }
+        }
       } catch {
         // Local history already saved
       }
@@ -627,7 +712,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
         message: err instanceof Error ? err.message : 'Failed to download manifest JSON.',
       });
     }
-  }, [generatedManifest, manifestJson]);
+  }, [generatedManifest, manifestJson, accessClient]);
 
   const handleDownloadHistoryRecord = useCallback((record: TrackerExportHistoryRecord) => {
     try {
@@ -652,6 +737,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   }, [manifestJson]);
 
   const handleImportManifestToMaster = useCallback(async () => {
+    if (!guardAccess()) return;
     if (!generatedManifest) {
       setFeedback({ type: 'error', message: 'Generate tracking JSON first.' });
       return;
@@ -721,6 +807,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   }, [generatedManifest, connector, localIds.installationId, discoveredProfile]);
 
   const handleRotateCredentials = useCallback(async () => {
+    if (!guardAccess()) return;
     const tokenBundle = connector.getTokenBundle();
     if (!tokenBundle?.accessToken) {
       setFeedback({
@@ -824,6 +911,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleRegisterApp = async () => {
+    if (!guardAccess()) return;
     setBusyAction('register');
     setFeedback(null);
     try {
@@ -845,6 +933,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleConnect = async () => {
+    if (!guardAccess()) return;
     setBusyAction('connect');
     setFeedback(null);
     try {
@@ -868,6 +957,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleReconnect = async () => {
+    if (!guardAccess()) return;
     setBusyAction('reconnect');
     setFeedback(null);
     try {
@@ -889,6 +979,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleStartFreshRegistration = async () => {
+    if (!guardAccess()) return;
     setBusyAction('fresh');
     setFeedback(null);
     try {
@@ -911,6 +1002,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
 
   const handleRecoverRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!guardAccess()) return;
     const cleanAppId = recoveryAppId.trim();
     const cleanRegId = recoveryRegistrationId.trim();
     const cleanSecret = recoveryAppSecret.trim();
@@ -997,6 +1089,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleDisconnect = async () => {
+    if (!guardAccess()) return;
     setBusyAction('disconnect');
     try {
       await connector.remoteDisconnect();
@@ -1033,6 +1126,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleCompletePairing = async () => {
+    if (!guardAccess()) return;
     setBusyAction('pairing');
     setFeedback(null);
     try {
@@ -1060,6 +1154,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleToggleTracking = async () => {
+    if (!guardAccess()) return;
     setFeedback(null);
     if (snapshot.locationSharingActive) {
       setBusyAction('stop');
@@ -1096,6 +1191,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleSyncLocation = async () => {
+    if (!guardAccess()) return;
     setBusyAction('sync');
     setFeedback(null);
     try {
@@ -1127,6 +1223,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   };
 
   const handleRevokeAuthorization = async () => {
+    if (!guardAccess()) return;
     setBusyAction('revoke');
     setFeedback(null);
     try {
@@ -1146,7 +1243,14 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
   const badge = canonicalStatusVisual(snapshot.canonicalConnectionState);
 
   return (
-    <div className="space-y-3 text-xs text-stone-800 dark:text-stone-300 min-w-0">
+    <div
+      className="space-y-3 text-xs text-stone-800 dark:text-stone-300 min-w-0"
+      data-testid="child-tracking-unlocked-console"
+      onPointerDown={() => accessClient.recordActivity()}
+      onKeyDown={() => accessClient.recordActivity()}
+      onScrollCapture={() => accessClient.recordActivity()}
+      onInputCapture={() => accessClient.recordActivity()}
+    >
       {/* Header & Canonical Connection Status */}
       <div className="pb-2.5 border-b border-stone-300 dark:border-stone-800 space-y-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1161,13 +1265,25 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
               </p>
             </div>
           </div>
-          <span
-            data-testid="connector-status-badge"
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${badge.classes}`}
-          >
-            {badge.icon}
-            <span>{snapshot.canonicalConnectionState}</span>
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              data-testid="connector-status-badge"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${badge.classes}`}
+            >
+              {badge.icon}
+              <span>{snapshot.canonicalConnectionState}</span>
+            </span>
+            <button
+              type="button"
+              onClick={onLock}
+              data-testid="child-tracking-lock-btn"
+              title="Lock M2 Child Tracking (background tracking continues)"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-stone-400/70 dark:border-stone-700 bg-stone-900 text-white dark:bg-[#222222] dark:text-stone-100 text-[10px] font-semibold hover:opacity-90 transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Lock className="w-2.5 h-2.5" />
+              <span>Lock</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center flex-wrap gap-1.5 text-[10px] text-stone-600 dark:text-stone-400 font-mono">
@@ -1239,6 +1355,7 @@ export const M2ChildTrackingConnectorPanel: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={() => {
+                if (!guardAccess()) return;
                 setActiveTab(tab.id);
                 if (tab.id === 'history') void fetchExportHistory();
               }}

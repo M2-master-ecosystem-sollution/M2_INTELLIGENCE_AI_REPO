@@ -247,7 +247,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
         aria-label="Navigation Drawer"
         className={`m2-nav-surface bg-[linear-gradient(120deg,#dfe4ec_0%,#d0def2_38%,#dde3ec_68%,#d4e1f4_100%)] dark:bg-[linear-gradient(120deg,#181c23_0%,#172336_38%,#191d25_68%,#182438_100%)] text-stone-900 dark:text-stone-100 border-r border-[#bfd0e6] dark:border-[#2a384d] flex flex-col overflow-hidden ${
           isDesktopDocked
-            ? 'relative z-20 w-56 xl:w-60 shrink-0 h-full shadow-sm'
+            ? 'relative z-20 w-72 xl:w-80 2xl:w-[340px] shrink-0 h-full shadow-sm'
             : 'fixed inset-y-0 left-0 z-50 w-[68vw] max-w-[260px] shadow-2xl animate-in slide-in-from-left duration-250 ease-out'
         }`}
       >

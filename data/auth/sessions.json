@@ -1,46 +1,24 @@
 [
   {
-    "jti": "sess_47bca20a5aa8312ac5ead74d83b7f3d9",
-    "userId": "usr_m2_bootstrap_admin",
-    "rememberMe": true,
+    "jti": "sess_5fda19d7879c7c15a6da0371b503c1a9",
+    "userId": "usr_e9b01a51cfc4a57f",
+    "rememberMe": false,
     "deviceName": "M2 Intelligence Web Client",
-    "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36",
-    "createdAt": 1797520060094,
-    "lastActiveAt": 1797520060094,
-    "expiresAt": 1798124860094,
+    "userAgent": "node",
+    "createdAt": 1798728358738,
+    "lastActiveAt": 1798728358738,
+    "expiresAt": 1798735558738,
     "revoked": false
   },
   {
-    "jti": "sess_0a8c185afff8df145378fe901e25e134",
-    "userId": "usr_m2_bootstrap_admin",
-    "rememberMe": true,
+    "jti": "sess_dbff410af476fd9713b29eefeb55317c",
+    "userId": "usr_3fed363da8a8ff47",
+    "rememberMe": false,
     "deviceName": "M2 Intelligence Web Client",
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-    "createdAt": 1797526931231,
-    "lastActiveAt": 1797526931231,
-    "expiresAt": 1798131731231,
-    "revoked": false
-  },
-  {
-    "jti": "sess_8c2422dceee4725875c4699e02fad89e",
-    "userId": "usr_m2_bootstrap_admin",
-    "rememberMe": true,
-    "deviceName": "M2 Intelligence Web Client",
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-    "createdAt": 1797527684413,
-    "lastActiveAt": 1797527684413,
-    "expiresAt": 1798132484413,
-    "revoked": false
-  },
-  {
-    "jti": "sess_f98989b06b5746a8cbd1c3f411297be7",
-    "userId": "usr_m2_bootstrap_admin",
-    "rememberMe": true,
-    "deviceName": "M2 Intelligence Web Client",
-    "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36",
-    "createdAt": 1797795425579,
-    "lastActiveAt": 1797795425579,
-    "expiresAt": 1798400225579,
+    "userAgent": "node",
+    "createdAt": 1798728367892,
+    "lastActiveAt": 1798728367892,
+    "expiresAt": 1798735567892,
     "revoked": false
   }
 ]

@@ -81,6 +81,7 @@ import {
 } from '../core/builder/M2ChatTaskExtractionEngine.js';
 import { UnifiedStudioEngine } from '../core/builder/UnifiedStudioEngine.js';
 import { CloudSyncManager } from '../core/sync/CloudSyncManager.js';
+import { OfflinePersistenceEngine } from '../core/sync/OfflinePersistenceEngine.js';
 const NavigationDrawer = lazy(() =>
   import('./NavigationDrawer.js').then((m) => ({ default: m.NavigationDrawer }))
 );
@@ -275,6 +276,25 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     return [];
   });
   const [input, setInput] = useState('');
+
+  // Silent background draft preservation (no UI; survives offline reloads/restarts)
+  const draftConvIdRef = useRef(activeConv.id);
+  useEffect(() => {
+    if (convStore.isDevelopmentEnvironment(activeConv.id)) {
+      draftConvIdRef.current = activeConv.id;
+      return;
+    }
+    if (draftConvIdRef.current !== activeConv.id) {
+      draftConvIdRef.current = activeConv.id;
+      return;
+    }
+    const ns = convStore.getAccountKey();
+    const draftKey = `chat_input:${activeConv.id}`;
+    const timer = window.setTimeout(() => {
+      OfflinePersistenceEngine.getInstance().saveDraftSync(ns, draftKey, input);
+    }, input ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [input, activeConv.id, convStore]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [pipelineProgress, setPipelineProgress] = useState<MultimodalProcessingProgress | null>(null);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
@@ -519,6 +539,22 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     if (savedDraft) {
       setInput((prev) => (prev.trim().length === 0 ? savedDraft : prev));
       nav.setScreenState('chat_draft', activeConv.id, '');
+    } else {
+      const durableDraft = OfflinePersistenceEngine.getInstance().getDraftSync(
+        convStore.getAccountKey(),
+        `chat_input:${activeConv.id}`
+      );
+      if (durableDraft) {
+        setInput((prev) => (prev.trim().length === 0 ? durableDraft : prev));
+      } else {
+        void OfflinePersistenceEngine.getInstance()
+          .getDraft(convStore.getAccountKey(), `chat_input:${activeConv.id}`)
+          .then((idbDraft) => {
+            if (idbDraft) {
+              setInput((prev) => (prev.trim().length === 0 ? idbDraft : prev));
+            }
+          });
+      }
     }
     if (saved > 0) {
       isNearBottomRef.current = false;

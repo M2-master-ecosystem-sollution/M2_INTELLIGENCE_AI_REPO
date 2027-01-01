@@ -1,6 +1,39 @@
 {
-  "updatedAt": 1796119669339,
+  "updatedAt": 1798728378629,
   "insights": [
+    {
+      "id": "lrn-1798728372111-sm1l9",
+      "userKey": "default",
+      "category": "style",
+      "content": "User prefers brief responses.",
+      "confidence": 0.9,
+      "hitCount": 1,
+      "source": "auto_distilled",
+      "createdAt": 1798728372111,
+      "updatedAt": 1798728372111
+    },
+    {
+      "id": "lrn-1798728372110-0lu0f",
+      "userKey": "default",
+      "category": "language",
+      "content": "The user communicates in Hausa.",
+      "confidence": 1,
+      "hitCount": 3,
+      "source": "auto_distilled",
+      "createdAt": 1798728372110,
+      "updatedAt": 1798728378629
+    },
+    {
+      "id": "core-m2-ecosystem-solutions",
+      "userKey": "default",
+      "category": "fact",
+      "content": "M2 Brief History & Ownership Structure: Company owned by **M2 Master** is **M2 Master Software and Digital Solutions** (Birnin Ruwa, Talata Mafara, Zamfara State, Nigeria; contact: m2premium.bus@gmail.com). Mission: \"Developing innovative software, AI-powered applications, and digital solutions that simplify life and solve real-world problems.\" Tagline: \"Technology That Simplifies Life.\" Main Platform: **M2 Master Ecosystem**. Oversight Software: **M2 Master Ecosystem Solutions** (the dedicated software where all M2 software applications are connected together to monitor and maintain their health and stability). Products under **M2 Master Software and Digital Solutions** include Central Father App **M2 AI Master**, **M2 Wallet** (VTU), **M2 Schools** (M2 School), **M2 Report**, **M2 Hospital**, **M2 Hotel**, **M2 LedgerBook**, **M2 Intelligence AI**, and other M2 applications.",
+      "confidence": 1,
+      "hitCount": 1,
+      "source": "user_taught",
+      "createdAt": 1798728367936,
+      "updatedAt": 1798728367936
+    },
     {
       "id": "lrn-1796119669339-j7c0u",
       "userKey": "53b726476cc5fa17edda2bed",

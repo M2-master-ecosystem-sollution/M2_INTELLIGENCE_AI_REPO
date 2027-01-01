@@ -72,6 +72,10 @@ import type { EngineHealthReport } from '../core/contracts/engine.js';
 import { SettingsManager, type SystemSettings } from '../core/settings/SettingsManager.js';
 import { AccountManager, type UserProfile } from '../core/auth/AccountManager.js';
 import { AuthClient } from '../core/auth/AuthClient.js';
+import {
+  ChildTrackingAccessClient,
+  type ChildTrackingAccessState,
+} from '../core/security/ChildTrackingAccessClient.js';
 import { CloudSyncManager, type SyncStateInfo } from '../core/sync/CloudSyncManager.js';
 import { MasterAuthClient, type MasterAuthState, type SettingsAuthState } from '../core/security/MasterAuthClient.js';
 import {
@@ -244,6 +248,12 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
   const [settingsAuth, setSettingsAuth] = useState<SettingsAuthState>(() =>
     MasterAuthClient.getInstance().getSettingsState()
   );
+  const [childTrackingAccess, setChildTrackingAccess] = useState<ChildTrackingAccessState>(() =>
+    ChildTrackingAccessClient.getInstance().getState()
+  );
+  useEffect(() => {
+    return ChildTrackingAccessClient.getInstance().subscribe(setChildTrackingAccess);
+  }, []);
   const [foundationSearch, setFoundationSearch] = useState('');
   const [foundationCategory, setFoundationCategory] = useState<'all' | 'ai' | 'build' | 'data' | 'ops'>('all');
   const [healthReports, setHealthReports] = useState<Record<string, EngineHealthReport>>({});
@@ -673,11 +683,12 @@ export const SettingsDrawerPanel: React.FC<SettingsDrawerPanelProps> = ({
           <div className="m2-settings-tabs flex overflow-x-auto p-2 border-b border-[#bfd0e6] dark:border-[#2a384d] bg-white/25 dark:bg-[#131b28]/45 gap-1 scrollbar-none">
             {navItems.map((item) => {
               const lockedSection =
-                item.id !== 'account' &&
-                item.id !== 'themes' &&
-                item.id !== 'about' &&
-                item.id !== 'support' &&
-                !masterAuth.authorized;
+                (item.id === 'child_tracking' && !childTrackingAccess.authorized) ||
+                (item.id !== 'account' &&
+                  item.id !== 'themes' &&
+                  item.id !== 'about' &&
+                  item.id !== 'support' &&
+                  !masterAuth.authorized);
               return (
                 <button
                   key={item.id}
